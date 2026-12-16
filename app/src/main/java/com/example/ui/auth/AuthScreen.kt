@@ -67,6 +67,7 @@ import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.compose.runtime.withFrameNanos
 import coil.compose.AsyncImage
+import com.example.BuildConfig
 import com.example.R
 import com.example.data.model.AppLanguage
 import com.example.localization.AppStrings
@@ -76,6 +77,7 @@ import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.Companion.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.CancellationException
@@ -99,6 +101,10 @@ fun attemptAutoSignIn(
     onUnauthenticated: () -> Unit,
     scope: CoroutineScope,
 ) {
+    if (!BuildConfig.HAS_GOOGLE_SERVICES || FirebaseApp.getApps(context).isEmpty()) {
+        onUnauthenticated()
+        return
+    }
     if (Firebase.auth.currentUser != null) {
         onAuthSuccess()
         return
@@ -110,6 +116,9 @@ fun attemptAutoSignIn(
     val clientId = try {
         context.getString(R.string.default_web_client_id)
     } catch (_: Exception) {
+        ""
+    }
+    if (clientId.isBlank()) {
         onUnauthenticated()
         return
     }
@@ -148,6 +157,10 @@ fun onGoogleSignInClicked(
     scope: CoroutineScope,
     onAuthCancelled: () -> Unit = {},
 ) {
+    if (!BuildConfig.HAS_GOOGLE_SERVICES || FirebaseApp.getApps(context).isEmpty()) {
+        onAuthError("Firebase configuration (app/google-services.json) is not included in this build.")
+        return
+    }
     val activity = context.findActivity() ?: run {
         onAuthError("Unable to launch Google Sign-In without an Activity context")
         return
@@ -155,7 +168,10 @@ fun onGoogleSignInClicked(
     val clientId = try {
         context.getString(R.string.default_web_client_id)
     } catch (_: Exception) {
-        onAuthError("Google Sign-In configuration missing: default_web_client_id not found")
+        ""
+    }
+    if (clientId.isBlank()) {
+        onAuthError("Google Sign-In is not configured: add app/google-services.json and rebuild.")
         return
     }
     val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
@@ -209,6 +225,7 @@ fun AuthScreen(
     selectedLanguage: AppLanguage,
     onLanguageSelected: (AppLanguage) -> Unit,
     onAuthSuccess: () -> Unit,
+    isFirebaseConfigured: Boolean = true,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -217,10 +234,19 @@ fun AuthScreen(
     val palette = LocalAvrestColors.current
 
     var isLoading by remember { mutableStateOf(false) }
-    var isAutoChecking by remember { mutableStateOf(true) }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
+    var isAutoChecking by remember { mutableStateOf(isFirebaseConfigured) }
+    var errorMessage by remember {
+        mutableStateOf(
+            if (isFirebaseConfigured) null
+            else "Firebase config (google-services.json) is missing in this build. Add GOOGLE_SERVICES_JSON to GitHub Secrets and rebuild to enable Google Sign-In and Gemini AI."
+        )
+    }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(isFirebaseConfigured) {
+        if (!isFirebaseConfigured) {
+            isAutoChecking = false
+            return@LaunchedEffect
+        }
         withFrameNanos { }
         delay(250L)
         attemptAutoSignIn(

@@ -19,6 +19,12 @@ android {
     versionCode = 1
     versionName = "1.0"
 
+    val hasGoogleServices = file("google-services.json").exists()
+    buildConfigField("boolean", "HAS_GOOGLE_SERVICES", "$hasGoogleServices")
+    if (!hasGoogleServices) {
+      resValue("string", "default_web_client_id", "")
+    }
+
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
 
@@ -62,6 +68,7 @@ android {
   buildFeatures {
     compose = true
     buildConfig = true
+    resValues = true
   }
   testOptions { unitTests { isIncludeAndroidResources = true } }
   dependenciesInfo {

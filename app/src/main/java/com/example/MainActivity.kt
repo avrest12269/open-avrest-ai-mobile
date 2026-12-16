@@ -35,7 +35,9 @@ import com.example.ui.theme.OpenAvrestTheme
 import com.example.ui.viewmodel.ChatViewModel
 import com.example.voice.VoiceManager
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.launch
@@ -68,13 +70,25 @@ private fun OpenAvrestAppRoot() {
         initialValue = LocalAppSettings()
     )
 
-    var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
-    DisposableEffect(Unit) {
-        val listener = FirebaseAuth.AuthStateListener { auth ->
-            currentUser = auth.currentUser
+    val isFirebaseConfigured = remember(context) {
+        BuildConfig.HAS_GOOGLE_SERVICES && FirebaseApp.getApps(context).isNotEmpty()
+    }
+
+    var currentUser by remember {
+        mutableStateOf<FirebaseUser?>(
+            if (isFirebaseConfigured) Firebase.auth.currentUser else null
+        )
+    }
+    DisposableEffect(isFirebaseConfigured) {
+        if (!isFirebaseConfigured) {
+            onDispose { }
+        } else {
+            val listener = FirebaseAuth.AuthStateListener { auth ->
+                currentUser = auth.currentUser
+            }
+            Firebase.auth.addAuthStateListener(listener)
+            onDispose { Firebase.auth.removeAuthStateListener(listener) }
         }
-        Firebase.auth.addAuthStateListener(listener)
-        onDispose { Firebase.auth.removeAuthStateListener(listener) }
     }
 
     OpenAvrestTheme(
@@ -82,15 +96,18 @@ private fun OpenAvrestAppRoot() {
         isRtl = localSettings.appLanguage.isRtl,
     ) {
         val user = currentUser
-        if (user == null) {
+        if (user == null || !isFirebaseConfigured) {
             AuthScreen(
                 selectedLanguage = localSettings.appLanguage,
                 onLanguageSelected = { lang ->
                     scope.launch { preferencesStore.setAppLanguage(lang) }
                 },
                 onAuthSuccess = {
-                    currentUser = Firebase.auth.currentUser
+                    if (isFirebaseConfigured) {
+                        currentUser = Firebase.auth.currentUser
+                    }
                 },
+                isFirebaseConfigured = isFirebaseConfigured,
             )
         } else {
             val uid = user.uid
