@@ -1,0 +1,177 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user profile and assistant preferences.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID matching the document ID."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Display name shown in the sidebar profile."
+        },
+        "email": {
+          "type": "string",
+          "description": "User email address (owner-only)."
+        },
+        "preferredLanguage": {
+          "type": "string",
+          "enum": ["en", "ckb", "ar"],
+          "description": "UI and default response language code."
+        },
+        "themeMode": {
+          "type": "string",
+          "enum": ["oled_black", "neon_midnight", "electric_dark"],
+          "description": "Selected dark theme accent palette."
+        },
+        "saveHistoryEnabled": {
+          "type": "boolean",
+          "description": "Privacy toggle controlling whether conversations are saved to Firestore."
+        },
+        "voiceAutoReadEnabled": {
+          "type": "boolean",
+          "description": "Whether assistant replies are automatically spoken aloud via TTS."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when profile was created (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when profile was last updated (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "userId",
+        "preferredLanguage",
+        "themeMode",
+        "saveHistoryEnabled",
+        "voiceAutoReadEnabled",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Conversation": {
+      "title": "Conversation",
+      "description": "A saved AI chat thread owned by a single user.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "title": {
+          "type": "string",
+          "description": "Conversation title derived from first prompt or edited by user."
+        },
+        "lastMessagePreview": {
+          "type": "string",
+          "description": "Short preview of the latest message."
+        },
+        "languageCode": {
+          "type": "string",
+          "enum": ["auto", "en", "ckb", "ar"],
+          "description": "Primary language context for this conversation."
+        },
+        "messageCount": {
+          "type": "integer",
+          "description": "Total number of messages in this conversation."
+        },
+        "pinned": {
+          "type": "boolean",
+          "description": "Whether the conversation is pinned at the top of history."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of creation (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last activity (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "userId",
+        "title",
+        "lastMessagePreview",
+        "languageCode",
+        "messageCount",
+        "pinned",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "An individual user or AI model turn inside a conversation.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "conversationId": {
+          "type": "string",
+          "description": "Parent conversation document ID."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["user", "model"],
+          "description": "Message author role."
+        },
+        "text": {
+          "type": "string",
+          "description": "Message body text in Kurdish Sorani, Arabic, or English."
+        },
+        "hasImage": {
+          "type": "boolean",
+          "description": "True if this user turn included an attached image for vision analysis."
+        },
+        "imageLabel": {
+          "type": "string",
+          "description": "Optional short label or caption for the attached image."
+        },
+        "languageHint": {
+          "type": "string",
+          "enum": ["auto", "en", "ckb", "ar"],
+          "description": "Language mode active when this message was sent."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when message was persisted (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "userId",
+        "conversationId",
+        "role",
+        "text",
+        "hasImage",
+        "languageHint",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Per-user profile and settings document."
+    },
+    "/users/{userId}/conversations/{conversationId}": {
+      "schema": { "$ref": "#/entities/Conversation" },
+      "description": "Per-user saved AI conversations."
+    },
+    "/users/{userId}/conversations/{conversationId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Ordered message turns within a user's conversation."
+    }
+  }
+}
