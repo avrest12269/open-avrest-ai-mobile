@@ -22,12 +22,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Login
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.PersonOutline
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
@@ -78,6 +80,9 @@ fun ChatSidebarContent(
     onOpenSettings: () -> Unit,
     userDisplayName: String,
     userEmail: String,
+    isGuestSession: Boolean = false,
+    isSigningIn: Boolean = false,
+    onGoogleSignIn: () -> Unit = {},
     strings: LocalizedStrings,
     modifier: Modifier = Modifier,
 ) {
@@ -320,6 +325,48 @@ fun ChatSidebarContent(
         HorizontalDivider(color = palette.borderSubtle, thickness = 1.dp)
         Spacer(modifier = Modifier.height(10.dp))
 
+        if (isGuestSession) {
+            Button(
+                onClick = onGoogleSignIn,
+                enabled = !isSigningIn,
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Color.Transparent,
+                    contentColor = Color.White,
+                    disabledContainerColor = palette.surfaceElevated,
+                ),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(palette.accentGradient)
+                    .testTag("sidebar_google_sign_in_button"),
+            ) {
+                if (isSigningIn) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        color = Color.White,
+                        strokeWidth = 2.dp,
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.Login,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = strings.signInWithGoogle,
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+        }
+
         // User Profile + Settings Footer
         Surface(
             shape = RoundedCornerShape(14.dp),
@@ -342,24 +389,35 @@ fun ChatSidebarContent(
                         .clip(CircleShape)
                         .background(palette.accentGradient),
                 ) {
-                    Text(
-                        text = userDisplayName.firstOrNull()?.uppercase() ?: "A",
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                        color = Color.White,
-                    )
+                    if (isGuestSession) {
+                        Icon(
+                            imageVector = Icons.Rounded.PersonOutline,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    } else {
+                        Text(
+                            text = userDisplayName.firstOrNull()?.uppercase() ?: "A",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            color = Color.White,
+                        )
+                    }
                 }
                 Spacer(modifier = Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = userDisplayName.ifBlank { "Open Avrest User" },
+                        text = if (isGuestSession) strings.guestModeLabel
+                        else userDisplayName.ifBlank { "Open Avrest User" },
                         style = MaterialTheme.typography.labelLarge,
                         color = palette.textPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    if (userEmail.isNotBlank()) {
+                    val subtitle = if (isGuestSession) strings.guestModeLocalDesc else userEmail
+                    if (subtitle.isNotBlank()) {
                         Text(
-                            text = userEmail,
+                            text = subtitle,
                             style = MaterialTheme.typography.labelSmall,
                             color = palette.textMuted,
                             maxLines = 1,

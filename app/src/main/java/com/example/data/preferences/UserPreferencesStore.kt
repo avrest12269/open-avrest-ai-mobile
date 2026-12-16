@@ -21,6 +21,7 @@ data class LocalAppSettings(
     val themeMode: AppThemeMode = AppThemeMode.OLED_BLACK,
     val saveHistoryEnabled: Boolean = true,
     val voiceAutoReadEnabled: Boolean = false,
+    val isGuestMode: Boolean = false,
 )
 
 class UserPreferencesStore(private val context: Context) {
@@ -30,6 +31,7 @@ class UserPreferencesStore(private val context: Context) {
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val SAVE_HISTORY = booleanPreferencesKey("save_history")
         val VOICE_AUTO_READ = booleanPreferencesKey("voice_auto_read")
+        val IS_GUEST_MODE = booleanPreferencesKey("is_guest_mode")
     }
 
     val settings: Flow<LocalAppSettings> = context.dataStore.data.map { prefs ->
@@ -39,6 +41,7 @@ class UserPreferencesStore(private val context: Context) {
             themeMode = AppThemeMode.fromId(prefs[Keys.THEME_MODE]),
             saveHistoryEnabled = prefs[Keys.SAVE_HISTORY] ?: true,
             voiceAutoReadEnabled = prefs[Keys.VOICE_AUTO_READ] ?: false,
+            isGuestMode = prefs[Keys.IS_GUEST_MODE] ?: false,
         )
     }
 
@@ -60,5 +63,9 @@ class UserPreferencesStore(private val context: Context) {
 
     suspend fun setVoiceAutoReadEnabled(enabled: Boolean) {
         context.dataStore.edit { it[Keys.VOICE_AUTO_READ] = enabled }
+    }
+
+    suspend fun setGuestMode(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.IS_GUEST_MODE] = enabled }
     }
 }

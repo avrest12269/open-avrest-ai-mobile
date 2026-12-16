@@ -27,16 +27,20 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Login
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.PersonOutline
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -213,7 +217,11 @@ fun signOutUser(
             } catch (e: Exception) {
                 Log.w("Auth", "Failed to clear credential state: ${e.message}")
             } finally {
-                Firebase.auth.signOut()
+                try {
+                    Firebase.auth.signOut()
+                } catch (e: Exception) {
+                    Log.w("Auth", "Firebase signOut skipped: ${e.message}")
+                }
                 onSignOutComplete()
             }
         }
@@ -225,6 +233,7 @@ fun AuthScreen(
     selectedLanguage: AppLanguage,
     onLanguageSelected: (AppLanguage) -> Unit,
     onAuthSuccess: () -> Unit,
+    onContinueAsGuest: () -> Unit,
     isFirebaseConfigured: Boolean = true,
 ) {
     val context = LocalContext.current
@@ -235,12 +244,7 @@ fun AuthScreen(
 
     var isLoading by remember { mutableStateOf(false) }
     var isAutoChecking by remember { mutableStateOf(isFirebaseConfigured) }
-    var errorMessage by remember {
-        mutableStateOf(
-            if (isFirebaseConfigured) null
-            else "Firebase config (google-services.json) is missing in this build. Add GOOGLE_SERVICES_JSON to GitHub Secrets and rebuild to enable Google Sign-In and Gemini AI."
-        )
-    }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(isFirebaseConfigured) {
         if (!isFirebaseConfigured) {
@@ -307,6 +311,7 @@ fun AuthScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 24.dp, vertical = 20.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween,
@@ -500,6 +505,44 @@ fun AuthScreen(
                         )
                     }
                 }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                OutlinedButton(
+                    onClick = onContinueAsGuest,
+                    enabled = !isLoading,
+                    shape = RoundedCornerShape(18.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, palette.borderAccent.copy(alpha = 0.7f)),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = palette.surface.copy(alpha = 0.85f),
+                        contentColor = palette.textPrimary,
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(54.dp)
+                        .testTag("continue_as_guest_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.PersonOutline,
+                        contentDescription = null,
+                        tint = palette.cyanGlow,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text(
+                        text = strings.continueAsGuest,
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                Text(
+                    text = strings.guestModeLocalDesc,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = palette.textMuted,
+                    textAlign = TextAlign.Center,
+                )
 
                 Spacer(modifier = Modifier.height(14.dp))
 

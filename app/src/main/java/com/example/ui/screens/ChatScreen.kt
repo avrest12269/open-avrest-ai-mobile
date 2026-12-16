@@ -100,6 +100,8 @@ import kotlinx.coroutines.launch
 @Composable
 fun ChatScreen(
     viewModel: ChatViewModel,
+    isSigningIn: Boolean = false,
+    onGoogleSignIn: () -> Unit = {},
     onOpenSettings: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -180,6 +182,12 @@ fun ChatScreen(
             },
             userDisplayName = viewModel.userDisplayName,
             userEmail = viewModel.userEmail,
+            isGuestSession = viewModel.isGuestSession,
+            isSigningIn = isSigningIn,
+            onGoogleSignIn = {
+                scope.launch { drawerState.close() }
+                onGoogleSignIn()
+            },
             strings = strings,
         )
     }

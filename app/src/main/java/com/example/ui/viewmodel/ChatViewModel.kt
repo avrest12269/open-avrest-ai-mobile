@@ -13,7 +13,7 @@ import com.example.data.model.Conversation
 import com.example.data.model.UiState
 import com.example.data.preferences.LocalAppSettings
 import com.example.data.preferences.UserPreferencesStore
-import com.example.data.repository.ChatRepository
+import com.example.data.repository.ChatDataSource
 import com.example.ui.theme.AppThemeMode
 import com.example.voice.VoiceListenState
 import com.example.voice.VoiceManager
@@ -48,9 +48,10 @@ data class PendingAttachment(
 @OptIn(ExperimentalCoroutinesApi::class)
 class ChatViewModel(
     private val currentUserId: String,
+    val isGuestSession: Boolean,
     val userDisplayName: String,
     val userEmail: String,
-    private val repository: ChatRepository,
+    private val repository: ChatDataSource,
     private val geminiService: GeminiAssistantService,
     private val preferencesStore: UserPreferencesStore,
     private val voiceManager: VoiceManager,
@@ -150,7 +151,9 @@ class ChatViewModel(
     private var lastRetryBitmap: Bitmap? = null
 
     init {
-        initializeUserProfile()
+        if (repository.isCloudBacked && !isGuestSession) {
+            initializeUserProfile()
+        }
     }
 
     private fun initializeUserProfile() {
@@ -235,6 +238,10 @@ class ChatViewModel(
 
     fun clearStatusMessage() {
         _statusMessage.value = null
+    }
+
+    fun showStatusMessage(message: String) {
+        _statusMessage.value = message
     }
 
     fun sendMessage(rawPrompt: String = _composerText.value) {

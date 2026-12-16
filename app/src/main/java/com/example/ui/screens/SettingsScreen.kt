@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Login
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -30,15 +31,20 @@ import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.PersonOutline
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -47,6 +53,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -75,12 +82,18 @@ fun SettingsScreen(
     settings: LocalAppSettings,
     userDisplayName: String,
     userEmail: String,
+    isGuestSession: Boolean = false,
+    isSigningIn: Boolean = false,
+    statusMessage: String? = null,
+    onClearStatusMessage: () -> Unit = {},
     strings: LocalizedStrings,
     onSelectLanguage: (AppLanguage) -> Unit,
     onSelectTheme: (AppThemeMode) -> Unit,
     onToggleSaveHistory: (Boolean) -> Unit,
     onToggleVoiceAutoRead: (Boolean) -> Unit,
     onClearAllHistory: () -> Unit,
+    onGoogleSignIn: () -> Unit = {},
+    onExitGuestMode: () -> Unit = {},
     onSignOut: () -> Unit,
     onBack: () -> Unit,
 ) {
@@ -88,9 +101,18 @@ fun SettingsScreen(
 
     val palette = LocalAvrestColors.current
     var showClearConfirm by remember { mutableStateOf(false) }
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    LaunchedEffect(statusMessage) {
+        statusMessage?.let {
+            snackbarHostState.showSnackbar(it)
+            onClearStatusMessage()
+        }
+    }
 
     Scaffold(
         containerColor = palette.background,
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         topBar = {
             TopAppBar(
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -139,36 +161,87 @@ fun SettingsScreen(
                     border = BorderStroke(1.dp, palette.borderSubtle),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Row(
-                        modifier = Modifier.padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .size(48.dp)
-                                .clip(CircleShape)
-                                .background(palette.accentGradient),
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(
-                                text = userDisplayName.firstOrNull()?.uppercase() ?: "A",
-                                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                                color = Color.White,
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(14.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = userDisplayName.ifBlank { "Open Avrest User" },
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = palette.textPrimary,
-                            )
-                            if (userEmail.isNotBlank()) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .clip(CircleShape)
+                                    .background(palette.accentGradient),
+                            ) {
+                                if (isGuestSession) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.PersonOutline,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(26.dp),
+                                    )
+                                } else {
+                                    Text(
+                                        text = userDisplayName.firstOrNull()?.uppercase() ?: "A",
+                                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                                        color = Color.White,
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.width(14.dp))
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = userEmail,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = palette.textSecondary,
+                                    text = if (isGuestSession) strings.guestModeLabel
+                                    else userDisplayName.ifBlank { "Open Avrest User" },
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = palette.textPrimary,
                                 )
+                                val accountSubtext = if (isGuestSession) strings.guestModeLocalDesc else userEmail
+                                if (accountSubtext.isNotBlank()) {
+                                    Text(
+                                        text = accountSubtext,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = palette.textSecondary,
+                                    )
+                                }
+                            }
+                        }
+
+                        if (isGuestSession) {
+                            Spacer(modifier = Modifier.height(14.dp))
+                            Button(
+                                onClick = onGoogleSignIn,
+                                enabled = !isSigningIn,
+                                shape = RoundedCornerShape(14.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Color.Transparent,
+                                    contentColor = Color.White,
+                                    disabledContainerColor = palette.surfaceElevated,
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(palette.accentGradient)
+                                    .testTag("settings_google_sign_in_button"),
+                            ) {
+                                if (isSigningIn) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        color = Color.White,
+                                        strokeWidth = 2.dp,
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.Login,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = strings.signInWithGoogle,
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                    )
+                                }
                             }
                         }
                     }
@@ -352,7 +425,7 @@ fun SettingsScreen(
                                     color = palette.textPrimary,
                                 )
                                 Text(
-                                    text = strings.saveCloudHistoryDesc,
+                                    text = if (isGuestSession) strings.saveLocalHistoryDesc else strings.saveCloudHistoryDesc,
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = palette.textMuted,
                                 )
@@ -400,16 +473,16 @@ fun SettingsScreen(
                     }
                 }
 
-                // Sign Out Button
+                // Sign Out / Exit Guest Button
                 OutlinedButton(
-                    onClick = onSignOut,
+                    onClick = if (isGuestSession) onExitGuestMode else onSignOut,
                     shape = RoundedCornerShape(16.dp),
                     border = BorderStroke(1.dp, palette.borderSubtle),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = palette.textPrimary),
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(52.dp)
-                        .testTag("sign_out_button"),
+                        .testTag(if (isGuestSession) "exit_guest_mode_button" else "sign_out_button"),
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.Logout,
@@ -418,7 +491,7 @@ fun SettingsScreen(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = strings.signOut,
+                        text = if (isGuestSession) strings.exitGuestMode else strings.signOut,
                         style = MaterialTheme.typography.labelLarge,
                     )
                 }
@@ -436,7 +509,10 @@ fun SettingsScreen(
                 Text(strings.clearHistoryConfirmTitle, color = palette.textPrimary)
             },
             text = {
-                Text(strings.clearHistoryConfirmBody, color = palette.textSecondary)
+                Text(
+                    text = if (isGuestSession) strings.clearLocalHistoryConfirmBody else strings.clearHistoryConfirmBody,
+                    color = palette.textSecondary,
+                )
             },
             confirmButton = {
                 TextButton(

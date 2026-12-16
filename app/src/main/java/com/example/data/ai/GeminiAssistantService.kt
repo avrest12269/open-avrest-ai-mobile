@@ -1,10 +1,12 @@
 package com.example.data.ai
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.util.Log
 import com.example.BuildConfig
 import com.example.data.model.ChatLanguageMode
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.Content
@@ -41,7 +43,9 @@ private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
     "deadline exceeded",
 )
 
-class GeminiAssistantService {
+class GeminiAssistantService(
+    private val appContext: Context? = null,
+) {
 
     private fun buildSystemInstruction(languageMode: ChatLanguageMode): Content {
         val languageDirective = when (languageMode) {
@@ -146,6 +150,12 @@ class GeminiAssistantService {
         languageMode: ChatLanguageMode,
         onAccumulatedText: (String) -> Unit,
     ): String {
+        val ctx = appContext
+        if (ctx != null && (!BuildConfig.HAS_GOOGLE_SERVICES || FirebaseApp.getApps(ctx).isEmpty())) {
+            throw IllegalStateException(
+                "Gemini AI backend is not configured in this build (google-services.json missing)."
+            )
+        }
         val (primary, fallback) = modelPairFor(languageMode)
         val userTurnContent = content("user") {
             if (attachedBitmap != null) {

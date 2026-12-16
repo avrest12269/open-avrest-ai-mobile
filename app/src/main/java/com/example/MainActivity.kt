@@ -5,6 +5,9 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -14,6 +17,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
@@ -25,9 +30,12 @@ import com.example.data.ai.GeminiAssistantService
 import com.example.data.preferences.LocalAppSettings
 import com.example.data.preferences.UserPreferencesStore
 import com.example.data.repository.ChatRepository
+import com.example.data.repository.GUEST_USER_ID
+import com.example.data.repository.GuestChatRepository
 import com.example.firebase.configureAppCheck
 import com.example.localization.AppStrings
 import com.example.ui.auth.AuthScreen
+import com.example.ui.auth.onGoogleSignInClicked
 import com.example.ui.auth.signOutUser
 import com.example.ui.screens.ChatScreen
 import com.example.ui.screens.SettingsScreen
@@ -66,8 +74,8 @@ private fun OpenAvrestAppRoot() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val preferencesStore = remember(context) { UserPreferencesStore(context.applicationContext) }
-    val localSettings by preferencesStore.settings.collectAsStateWithLifecycle(
-        initialValue = LocalAppSettings()
+    val localSettingsState by preferencesStore.settings.collectAsStateWithLifecycle(
+        initialValue = null
     )
 
     val isFirebaseConfigured = remember(context) {
@@ -91,32 +99,73 @@ private fun OpenAvrestAppRoot() {
         }
     }
 
+    val settings = localSettingsState
+    if (settings == null) {
+        Box(modifier = Modifier.fillMaxSize().background(Color.Black))
+        return
+    }
+
     OpenAvrestTheme(
-        themeMode = localSettings.themeMode,
-        isRtl = localSettings.appLanguage.isRtl,
+        themeMode = settings.themeMode,
+        isRtl = settings.appLanguage.isRtl,
     ) {
         val user = currentUser
-        if (user == null || !isFirebaseConfigured) {
-            AuthScreen(
-                selectedLanguage = localSettings.appLanguage,
-                onLanguageSelected = { lang ->
-                    scope.launch { preferencesStore.setAppLanguage(lang) }
-                },
-                onAuthSuccess = {
-                    if (isFirebaseConfigured) {
-                        currentUser = Firebase.auth.currentUser
-                    }
-                },
-                isFirebaseConfigured = isFirebaseConfigured,
-            )
-        } else {
-            val uid = user.uid
-            key(uid) {
-                AuthenticatedAppContent(
-                    currentUserId = uid,
-                    userDisplayName = user.displayName.orEmpty(),
-                    userEmail = user.email.orEmpty(),
-                    preferencesStore = preferencesStore,
+        when {
+            user != null && isFirebaseConfigured -> {
+                val uid = user.uid
+                key(uid) {
+                    AppSessionContent(
+                        currentUserId = uid,
+                        isGuestSession = false,
+                        userDisplayName = user.displayName.orEmpty(),
+                        userEmail = user.email.orEmpty(),
+                        preferencesStore = preferencesStore,
+                        onSignedInFromGuest = {},
+                        onSignedOut = {
+                            scope.launch { preferencesStore.setGuestMode(false) }
+                            currentUser = null
+                        },
+                    )
+                }
+            }
+
+            settings.isGuestMode -> {
+                key(GUEST_USER_ID) {
+                    AppSessionContent(
+                        currentUserId = GUEST_USER_ID,
+                        isGuestSession = true,
+                        userDisplayName = "",
+                        userEmail = "",
+                        preferencesStore = preferencesStore,
+                        onSignedInFromGuest = {
+                            scope.launch { preferencesStore.setGuestMode(false) }
+                            if (isFirebaseConfigured) {
+                                currentUser = Firebase.auth.currentUser
+                            }
+                        },
+                        onSignedOut = {
+                            scope.launch { preferencesStore.setGuestMode(false) }
+                        },
+                    )
+                }
+            }
+
+            else -> {
+                AuthScreen(
+                    selectedLanguage = settings.appLanguage,
+                    onLanguageSelected = { lang ->
+                        scope.launch { preferencesStore.setAppLanguage(lang) }
+                    },
+                    onAuthSuccess = {
+                        scope.launch { preferencesStore.setGuestMode(false) }
+                        if (isFirebaseConfigured) {
+                            currentUser = Firebase.auth.currentUser
+                        }
+                    },
+                    onContinueAsGuest = {
+                        scope.launch { preferencesStore.setGuestMode(true) }
+                    },
+                    isFirebaseConfigured = isFirebaseConfigured,
                 )
             }
         }
@@ -124,31 +173,40 @@ private fun OpenAvrestAppRoot() {
 }
 
 @Composable
-private fun AuthenticatedAppContent(
+private fun AppSessionContent(
     currentUserId: String,
+    isGuestSession: Boolean,
     userDisplayName: String,
     userEmail: String,
     preferencesStore: UserPreferencesStore,
+    onSignedInFromGuest: () -> Unit,
+    onSignedOut: () -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
 
     val viewModel: ChatViewModel = viewModel(
-        key = currentUserId,
+        key = "$currentUserId:$isGuestSession",
         factory = viewModelFactory {
             initializer {
                 val app = checkNotNull(this[APPLICATION_KEY]) {
                     "APPLICATION_KEY missing from CreationExtras"
                 }
-                val databaseId = app.getString(R.string.firestore_database_id)
-                val db = FirebaseFirestore.getInstance(databaseId)
+                val repository = if (isGuestSession) {
+                    GuestChatRepository(appContext = app)
+                } else {
+                    val databaseId = app.getString(R.string.firestore_database_id)
+                    val db = FirebaseFirestore.getInstance(databaseId)
+                    ChatRepository(db = db, appContext = app)
+                }
                 ChatViewModel(
                     currentUserId = currentUserId,
+                    isGuestSession = isGuestSession,
                     userDisplayName = userDisplayName,
                     userEmail = userEmail,
-                    repository = ChatRepository(db = db, appContext = app),
-                    geminiService = GeminiAssistantService(),
+                    repository = repository,
+                    geminiService = GeminiAssistantService(appContext = app),
                     preferencesStore = preferencesStore,
                     voiceManager = VoiceManager(app),
                 )
@@ -156,26 +214,63 @@ private fun AuthenticatedAppContent(
         },
     )
 
-    var showSettings by rememberSaveable(currentUserId) { mutableStateOf(false) }
+    var showSettings by rememberSaveable(currentUserId, isGuestSession) { mutableStateOf(false) }
+    var isSigningIn by remember { mutableStateOf(false) }
     val settings by viewModel.localSettings.collectAsStateWithLifecycle()
+    val statusMessage by viewModel.statusMessage.collectAsStateWithLifecycle()
     val strings = remember(settings.appLanguage) { AppStrings.forLanguage(settings.appLanguage) }
+
+    val triggerGoogleSignIn: () -> Unit = {
+        if (!isSigningIn) {
+            isSigningIn = true
+            onGoogleSignInClicked(
+                context = context,
+                credentialManager = credentialManager,
+                onAuthSuccess = {
+                    isSigningIn = false
+                    showSettings = false
+                    onSignedInFromGuest()
+                },
+                onAuthError = { msg ->
+                    isSigningIn = false
+                    viewModel.showStatusMessage(msg)
+                },
+                scope = scope,
+                onAuthCancelled = {
+                    isSigningIn = false
+                },
+            )
+        }
+    }
 
     if (showSettings) {
         SettingsScreen(
             settings = settings,
             userDisplayName = userDisplayName,
             userEmail = userEmail,
+            isGuestSession = isGuestSession,
+            isSigningIn = isSigningIn,
+            statusMessage = statusMessage,
+            onClearStatusMessage = viewModel::clearStatusMessage,
             strings = strings,
             onSelectLanguage = viewModel::updateAppLanguage,
             onSelectTheme = viewModel::updateThemeMode,
             onToggleSaveHistory = viewModel::updateSaveHistory,
             onToggleVoiceAutoRead = viewModel::updateVoiceAutoRead,
             onClearAllHistory = viewModel::clearAllHistory,
+            onGoogleSignIn = triggerGoogleSignIn,
+            onExitGuestMode = {
+                showSettings = false
+                onSignedOut()
+            },
             onSignOut = {
                 signOutUser(
                     credentialManager = credentialManager,
                     scope = scope,
-                    onSignOutComplete = { showSettings = false },
+                    onSignOutComplete = {
+                        showSettings = false
+                        onSignedOut()
+                    },
                 )
             },
             onBack = { showSettings = false },
@@ -183,6 +278,8 @@ private fun AuthenticatedAppContent(
     } else {
         ChatScreen(
             viewModel = viewModel,
+            isSigningIn = isSigningIn,
+            onGoogleSignIn = triggerGoogleSignIn,
             onOpenSettings = { showSettings = true },
         )
     }
