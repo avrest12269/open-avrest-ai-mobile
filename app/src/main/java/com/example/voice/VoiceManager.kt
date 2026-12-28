@@ -86,7 +86,7 @@ class VoiceManager(private val context: Context) {
                 else -> Locale.forLanguageTag(preferredLocaleTag)
             }
         } else {
-            Locale.forLanguageTag(preferredLocaleTag).takeIf { isLocaleSupported(it) } ?: Locale.US
+            resolveLatinLocale(preferredLocaleTag)
         }
 
         tts?.language = locale
@@ -97,6 +97,21 @@ class VoiceManager(private val context: Context) {
     fun stopSpeaking() {
         tts?.stop()
         _speakingMessageId.value = null
+    }
+
+    private fun resolveLatinLocale(preferredLocaleTag: String): Locale {
+        val preferred = Locale.forLanguageTag(preferredLocaleTag)
+        if (isLocaleSupported(preferred)) return preferred
+
+        val tagLower = preferredLocaleTag.lowercase()
+        if (tagLower.startsWith("kmr") || tagLower.startsWith("ku")) {
+            val candidates = listOf("kmr-IQ", "kmr", "ku-TR", "ku-IQ", "ku", "tr-TR")
+            for (tag in candidates) {
+                val candidate = Locale.forLanguageTag(tag)
+                if (isLocaleSupported(candidate)) return candidate
+            }
+        }
+        return Locale.US
     }
 
     private fun isLocaleSupported(locale: Locale): Boolean {
@@ -175,6 +190,7 @@ class VoiceManager(private val context: Context) {
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, localeTag)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, localeTag)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
         }

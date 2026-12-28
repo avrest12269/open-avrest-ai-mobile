@@ -9,12 +9,14 @@ import com.google.firebase.firestore.ServerTimestamp
 enum class AppLanguage(
     val code: String,
     val nativeLabel: String,
+    val shortLabel: String,
     val speechLocaleTag: String,
     val isRtl: Boolean,
 ) {
-    ENGLISH("en", "English", "en-US", false),
-    KURDISH_SORANI("ckb", "کوردی (سۆرانی)", "ckb-IQ", true),
-    ARABIC("ar", "العربية", "ar-IQ", true);
+    KURDISH_SORANI("ckb", "کوردی (سۆرانی)", "کوردی (سۆرانی)", "ckb-IQ", true),
+    KURDISH_KURMANJI("kmr", "Kurdî (Kurmancî / Badînî)", "کوردی بادینی", "kmr-IQ", false),
+    ARABIC("ar", "العربية", "العربية", "ar-IQ", true),
+    ENGLISH("en", "English", "English", "en-US", false);
 
     companion object {
         fun fromCode(raw: String?): AppLanguage =
@@ -22,11 +24,17 @@ enum class AppLanguage(
     }
 }
 
-enum class ChatLanguageMode(val code: String) {
-    AUTO("auto"),
-    ENGLISH("en"),
-    KURDISH_SORANI("ckb"),
-    ARABIC("ar");
+enum class ChatLanguageMode(
+    val code: String,
+    val chipLabel: String,
+    val menuLabel: String,
+    val speechLocaleTag: String?,
+) {
+    AUTO("auto", "Auto", "Auto (Sorani / Badînî / AR / EN)", null),
+    KURDISH_SORANI("ckb", "سۆرانی", "کوردی (سۆرانی)", "ckb-IQ"),
+    KURDISH_KURMANJI("kmr", "Badînî", "Kurdî (Kurmancî / Badînî)", "kmr-IQ"),
+    ARABIC("ar", "عربي", "العربية", "ar-IQ"),
+    ENGLISH("en", "EN", "English", "en-US");
 
     companion object {
         fun fromCode(raw: String?): ChatLanguageMode =

@@ -107,6 +107,14 @@ test("Owner can create and partially update UserProfile; cross-user and ghost fi
     })
   );
 
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      preferredLanguage: "kmr",
+      themeMode: "electric_dark",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
   // Ghost field & invalid enum rejected
   await assertFails(
     aliceDb.collection("users").doc(ALICE_UID).update({
@@ -264,6 +272,36 @@ test("Owner can manage conversations and messages; orphans, @DocumentId id key, 
       .collection("conversations")
       .doc("conv_1")
       .delete()
+  );
+
+  // Kurmanji (Badini) conversation and message succeed
+  const kmrConvRef = aliceDb
+    .collection("users")
+    .doc(ALICE_UID)
+    .collection("conversations")
+    .doc("conv_kmr");
+  await assertSucceeds(
+    kmrConvRef.set({
+      userId: ALICE_UID,
+      title: "Silav, tu çawa yî?",
+      lastMessagePreview: "Baş im, spas!",
+      languageCode: "kmr",
+      messageCount: 1,
+      pinned: false,
+      createdAt: t0,
+      updatedAt: t0,
+    })
+  );
+  await assertSucceeds(
+    kmrConvRef.collection("messages").doc("msg_kmr_1").set({
+      userId: ALICE_UID,
+      conversationId: "conv_kmr",
+      role: "user",
+      text: "Silav, tu çawa yî?",
+      hasImage: false,
+      languageHint: "kmr",
+      createdAt: t0,
+    })
   );
 
   // Owner delete succeeds

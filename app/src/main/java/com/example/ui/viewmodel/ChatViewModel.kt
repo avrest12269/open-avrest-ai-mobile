@@ -357,7 +357,7 @@ class ChatViewModel(
                         voiceManager.speak(
                             messageId = "latest",
                             rawText = replyText,
-                            preferredLocaleTag = settings.appLanguage.speechLocaleTag,
+                            preferredLocaleTag = effectiveSpeechLocaleTag(settings.chatLanguageMode, settings.appLanguage),
                         )
                     }
                 }
@@ -540,6 +540,10 @@ class ChatViewModel(
     fun updateAppLanguage(language: AppLanguage) {
         viewModelScope.launch {
             preferencesStore.setAppLanguage(language)
+            val mappedChatMode = ChatLanguageMode.fromCode(language.code)
+            if (mappedChatMode != ChatLanguageMode.AUTO) {
+                preferencesStore.setChatLanguageMode(mappedChatMode)
+            }
             val s = localSettings.value
             repository.updateUserSettings(
                 userId = currentUserId,
@@ -603,31 +607,35 @@ class ChatViewModel(
         }
     }
 
-    fun toggleSpeakMessage(messageId: String, text: String) {
+    fun toggleSpeakMessage(messageId: String, text: String, languageHint: String? = null) {
         if (voiceManager.speakingMessageId.value == messageId) {
             voiceManager.stopSpeaking()
         } else {
+            val s = localSettings.value
+            val hintMode = ChatLanguageMode.fromCode(languageHint)
+            val targetMode = if (hintMode != ChatLanguageMode.AUTO) hintMode else s.chatLanguageMode
             voiceManager.speak(
                 messageId = messageId,
                 rawText = text,
-                preferredLocaleTag = localSettings.value.appLanguage.speechLocaleTag,
+                preferredLocaleTag = effectiveSpeechLocaleTag(targetMode, s.appLanguage),
             )
         }
     }
 
     fun startVoiceInput() {
-        val localeTag = when (localSettings.value.chatLanguageMode) {
-            ChatLanguageMode.KURDISH_SORANI -> "ckb-IQ"
-            ChatLanguageMode.ARABIC -> "ar-IQ"
-            ChatLanguageMode.ENGLISH -> "en-US"
-            ChatLanguageMode.AUTO -> localSettings.value.appLanguage.speechLocaleTag
-        }
+        val s = localSettings.value
+        val localeTag = effectiveSpeechLocaleTag(s.chatLanguageMode, s.appLanguage)
         voiceManager.startListening(localeTag) { transcript ->
             val current = _composerText.value
             val combined = if (current.isBlank()) transcript else "$current $transcript"
             _composerText.value = combined
         }
     }
+
+    private fun effectiveSpeechLocaleTag(
+        chatMode: ChatLanguageMode,
+        appLanguage: AppLanguage,
+    ): String = chatMode.speechLocaleTag ?: appLanguage.speechLocaleTag
 
     fun stopVoiceInput() {
         voiceManager.stopListening()
@@ -643,17 +651,33 @@ class ChatViewModel(
 
     fun isSpeechAvailable(): Boolean = voiceManager.isSpeechRecognitionAvailable()
 
-    private fun buildGeminiHistory(messages: List<ChatMessage>): List<Content> =
-        messages.takeLast(30).mapNotNull { msg ->
+    private fun buildGeminiHistory(messages: List<ChatMessage>): List<Content> {
+        val alternating = mutableListOf<Pair<String, String>>()
+        for (msg in messages) {
+            val role = if (msg.role == "model") "model" else "user"
             val body = buildString {
-                if (msg.hasImage && msg.role == "user") {
+                if (msg.hasImage && role == "user") {
                     append("[User attached an image] ")
                 }
                 append(msg.text)
             }.trim()
-            if (body.isEmpty()) null
-            else content(msg.role) { text(body) }
+            if (body.isEmpty()) continue
+            if (alternating.isEmpty() && role != "user") continue
+            if (alternating.lastOrNull()?.first == role) {
+                alternating[alternating.lastIndex] = role to body
+            } else {
+                alternating.add(role to body)
+            }
         }
+        if (alternating.lastOrNull()?.first == "user") {
+            alternating.removeAt(alternating.lastIndex)
+        }
+        val window = alternating.takeLast(30)
+        val aligned = if (window.firstOrNull()?.first == "model") window.drop(1) else window
+        return aligned.map { (role, text) ->
+            content(role) { text(text) }
+        }
+    }
 
     override fun onCleared() {
         super.onCleared()

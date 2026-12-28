@@ -19,7 +19,7 @@
         },
         "preferredLanguage": {
           "type": "string",
-          "enum": ["en", "ckb", "ar"],
+          "enum": ["en", "ckb", "kmr", "ar"],
           "description": "UI and default response language code."
         },
         "themeMode": {
@@ -75,7 +75,7 @@
         },
         "languageCode": {
           "type": "string",
-          "enum": ["auto", "en", "ckb", "ar"],
+          "enum": ["auto", "en", "ckb", "kmr", "ar"],
           "description": "Primary language context for this conversation."
         },
         "messageCount": {
@@ -128,7 +128,7 @@
         },
         "text": {
           "type": "string",
-          "description": "Message body text in Kurdish Sorani, Arabic, or English."
+          "description": "Message body text in Kurdish Sorani, Kurdish Kurmanji (Badini), Arabic, or English."
         },
         "hasImage": {
           "type": "boolean",
@@ -140,7 +140,7 @@
         },
         "languageHint": {
           "type": "string",
-          "enum": ["auto", "en", "ckb", "ar"],
+          "enum": ["auto", "en", "ckb", "kmr", "ar"],
           "description": "Language mode active when this message was sent."
         },
         "createdAt": {

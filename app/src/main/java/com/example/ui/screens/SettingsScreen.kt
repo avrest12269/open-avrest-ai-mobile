@@ -26,6 +26,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Login
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.History
@@ -68,6 +69,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.model.AppLanguage
+import com.example.data.model.ChatLanguageMode
 import com.example.data.preferences.LocalAppSettings
 import com.example.localization.LocalizedStrings
 import com.example.ui.theme.AppThemeMode
@@ -88,6 +90,7 @@ fun SettingsScreen(
     onClearStatusMessage: () -> Unit = {},
     strings: LocalizedStrings,
     onSelectLanguage: (AppLanguage) -> Unit,
+    onSelectChatLanguageMode: (ChatLanguageMode) -> Unit = {},
     onSelectTheme: (AppThemeMode) -> Unit,
     onToggleSaveHistory: (Boolean) -> Unit,
     onToggleVoiceAutoRead: (Boolean) -> Unit,
@@ -278,6 +281,61 @@ fun SettingsScreen(
                                 ) {
                                     Text(
                                         text = lang.nativeLabel,
+                                        style = MaterialTheme.typography.bodyLarge.copy(
+                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                        ),
+                                        color = if (selected) palette.textPrimary else palette.textSecondary,
+                                    )
+                                    if (selected) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.CheckCircle,
+                                            contentDescription = null,
+                                            tint = palette.cyanGlow,
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // AI Response Language Section
+                SettingsSectionHeader(
+                    icon = Icons.Rounded.AutoAwesome,
+                    title = strings.responseModeLabel,
+                )
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = palette.surface,
+                    border = BorderStroke(1.dp, palette.borderSubtle),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        ChatLanguageMode.entries.forEach { mode ->
+                            val selected = settings.chatLanguageMode == mode
+                            val label = if (mode == ChatLanguageMode.AUTO) {
+                                "${strings.autoDetect} (Sorani / Badînî / AR / EN)"
+                            } else {
+                                mode.menuLabel
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (selected) palette.surfaceElevated else Color.Transparent,
+                                border = if (selected) BorderStroke(1.dp, palette.accentGradient) else null,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .clickable { onSelectChatLanguageMode(mode) }
+                                    .testTag("ai_language_option_${mode.code}"),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Text(
+                                        text = label,
                                         style = MaterialTheme.typography.bodyLarge.copy(
                                             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                                         ),

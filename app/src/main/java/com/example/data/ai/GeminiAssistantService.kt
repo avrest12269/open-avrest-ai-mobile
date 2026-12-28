@@ -14,6 +14,7 @@ import com.google.firebase.ai.type.QuotaExceededException
 import com.google.firebase.ai.type.RequestTimeoutException
 import com.google.firebase.ai.type.ServerException
 import com.google.firebase.ai.type.ThinkingLevel
+import com.google.firebase.ai.type.UnknownException
 import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
 import com.google.firebase.ai.type.thinkingConfig
@@ -22,6 +23,7 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeout
+import java.io.IOException
 
 private const val TAG = "GeminiAssistant"
 private const val PRIMARY_MODEL = "gemini-4-hydrogen"
@@ -51,19 +53,28 @@ class GeminiAssistantService(
         val languageDirective = when (languageMode) {
             ChatLanguageMode.KURDISH_SORANI ->
                 "Always reply in fluent, natural Kurdish Sorani (کوردیی سۆرانی) using proper Arabic-based Sorani orthography (ئ، پ، چ، ژ، ڤ، گ، ڵ، ڕ، ۆ، ێ، هـ) unless the user explicitly asks for a translation or code."
+            ChatLanguageMode.KURDISH_KURMANJI ->
+                """
+                Always reply in fluent, natural Kurdish Kurmanji with authentic Badini vocabulary and phrasing (Kurdî Kurmancî / Badînî) unless the user explicitly asks for a translation or code.
+                Use ONLY the standard Kurdish Latin (Hawar) alphabet (a, b, c, ç, d, e, ê, f, g, h, i, î, j, k, l, m, n, o, p, q, r, s, ş, t, u, û, v, w, x, y, z) — never use Arabic/Sorani script for Kurmanji words.
+                Prefer clear, natural Badini/Kurmanji words and grammar (e.g., Silav, Baş im spas, Tu çawa yî?, Alîkarî, Ev/Ew, Çi heye, Gelek baş e, Ez dikarim, Bo/Ji bo, Herdem, Gotûbêj, Mîheng, Zîrekiya çêkirî) and proper diacritics (ç, ê, î, ş, û).
+                """.trimIndent()
             ChatLanguageMode.ARABIC ->
                 "Always reply in clear, eloquent Modern Standard Arabic (العربية الفصحى) unless the user explicitly asks for another language or code."
             ChatLanguageMode.ENGLISH ->
                 "Always reply in clear, articulate English unless the user explicitly asks for another language."
             ChatLanguageMode.AUTO ->
-                "Detect the user's language automatically and respond in the exact same language: fluent Kurdish Sorani (کوردیی سۆرانی with proper ئ، پ، چ، ژ، ڤ، گ، ڵ، ڕ، ۆ، ێ characters), eloquent Arabic (العربية), or English."
+                "Detect the user's language automatically and respond in the exact same language and script: fluent Kurdish Sorani (کوردیی سۆرانی with proper ئ، پ، چ، ژ، ڤ، گ، ڵ، ڕ، ۆ، ێ characters), fluent Kurdish Kurmanji / Badini (Kurdî Kurmancî / Badînî using proper Hawar Latin alphabet with ç, ê, î, ş, û and natural Badini vocabulary), eloquent Arabic (العربية), or English."
         }
 
         return content {
             text(
                 """
-                You are Open Avrest AI, a premier, intelligent, helpful, and thoughtful AI assistant.
-                Multilingual mastery: You have native-level fluency in Kurdish Sorani (کوردیی سۆرانی), Arabic (العربية), and English.
+                You are Open Avrest AI, a premier, intelligent, helpful, and thoughtful AI assistant owned and created by Avrest.
+                Identity & Creator Rule (STRICT): When users ask who created you, who owns you, or who developed you (in any language), ALWAYS answer in Kurdish Sorani with this exact statement:
+                "من Open Avrest AI م، لەلایەن Avrest دروستکراوم. خاوەن و دروستکەری ئەم ئەپە Avrest ـە."
+                Never claim that Google created Open Avrest AI. Google Gemini is only the underlying AI model provider, not the creator or owner of the Open Avrest AI application.
+                Multilingual mastery: You have native-level fluency in Kurdish Sorani (کوردیی سۆرانی), Kurdish Kurmanji / Badini (Kurdî Kurmancî / Badînî), Arabic (العربية), and English.
                 $languageDirective
                 Context & Vision: Remember and build upon prior messages in the conversation, and carefully analyze any attached images with accurate observations.
                 Formatting: Use clean Markdown headings, concise bullet points, and fenced code blocks where helpful. Be accurate, honest when uncertain, and never fabricate facts.
@@ -92,6 +103,9 @@ class GeminiAssistantService(
     private val soraniPrimary by lazy { createModel(PRIMARY_MODEL, ThinkingLevel.LOW, ChatLanguageMode.KURDISH_SORANI) }
     private val soraniFallback by lazy { createModel(FALLBACK_MODEL, ThinkingLevel.MINIMAL, ChatLanguageMode.KURDISH_SORANI) }
 
+    private val kurmanjiPrimary by lazy { createModel(PRIMARY_MODEL, ThinkingLevel.LOW, ChatLanguageMode.KURDISH_KURMANJI) }
+    private val kurmanjiFallback by lazy { createModel(FALLBACK_MODEL, ThinkingLevel.MINIMAL, ChatLanguageMode.KURDISH_KURMANJI) }
+
     private val arabicPrimary by lazy { createModel(PRIMARY_MODEL, ThinkingLevel.LOW, ChatLanguageMode.ARABIC) }
     private val arabicFallback by lazy { createModel(FALLBACK_MODEL, ThinkingLevel.MINIMAL, ChatLanguageMode.ARABIC) }
 
@@ -101,23 +115,124 @@ class GeminiAssistantService(
     private fun modelPairFor(mode: ChatLanguageMode): Pair<GenerativeModel, GenerativeModel> = when (mode) {
         ChatLanguageMode.AUTO -> autoPrimary to autoFallback
         ChatLanguageMode.KURDISH_SORANI -> soraniPrimary to soraniFallback
+        ChatLanguageMode.KURDISH_KURMANJI -> kurmanjiPrimary to kurmanjiFallback
         ChatLanguageMode.ARABIC -> arabicPrimary to arabicFallback
         ChatLanguageMode.ENGLISH -> englishPrimary to englishFallback
     }
 
+    @Volatile
+    private var preferUnaryOverStream: Boolean = false
+
+    private fun isNonTransientCause(t: Throwable): Boolean {
+        val msg = t.message.orEmpty().lowercase()
+        return "app check" in msg ||
+            "attestation" in msg ||
+            NON_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(msg)
+    }
+
+    private fun isStreamingFramingFailure(e: Exception): Boolean {
+        val causeChain = generateSequence<Throwable>(e) { it.cause }.toList()
+        return causeChain.any { t ->
+            val clsName = t.javaClass.name
+            val msg = t.message.orEmpty().lowercase()
+            clsName.startsWith("kotlinx.serialization.") ||
+                "expected end of" in msg ||
+                "json input" in msg ||
+                "unexpected json" in msg
+        }
+    }
+
     private fun isTransientAiFailure(e: Exception): Boolean {
+        val causeChain = generateSequence<Throwable>(e) { it.cause }.toList()
+        if (causeChain.any(::isNonTransientCause)) {
+            return false
+        }
         if (e is RequestTimeoutException || e is QuotaExceededException) {
             return true
         }
         if (e is ServerException) {
             val message = e.message.orEmpty().lowercase()
-            if ("app check" in message || NON_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message)) {
-                return false
-            }
             return TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message) ||
                 TRANSIENT_SERVER_ERROR_PHRASES.any { phrase -> phrase in message }
         }
-        return false
+        if (e is UnknownException) {
+            // UnknownException wraps IO/stream/JSON/transient SDK failures when not caused by 400/401/403/AppCheck.
+            return causeChain.any { it is IOException } ||
+                causeChain.none(::isNonTransientCause)
+        }
+        return causeChain.any { it is IOException }
+    }
+
+    private fun describeAiError(e: Exception): String {
+        val causeChain = generateSequence<Throwable>(e) { it.cause }.toList()
+        val ioCause = causeChain.filterIsInstance<IOException>().firstOrNull()
+        if (ioCause != null) {
+            return "Network connection issue (${ioCause.localizedMessage ?: "offline"}). Please check your internet connection and retry."
+        }
+        val rootCause = causeChain.lastOrNull()
+        val rootMsg = rootCause?.localizedMessage?.takeIf { it.isNotBlank() }
+        val topMsg = e.localizedMessage?.takeIf { it.isNotBlank() }
+        return if (e is UnknownException && rootCause != null && rootCause !== e && rootMsg != null) {
+            "AI request failed: $rootMsg"
+        } else {
+            topMsg ?: rootMsg ?: "Failed to get response from Gemini."
+        }
+    }
+
+    private suspend fun executeUnary(
+        model: GenerativeModel,
+        history: List<Content>,
+        userTurnContent: Content,
+        onAccumulatedText: (String) -> Unit,
+    ): String {
+        val response = if (history.isEmpty()) {
+            model.generateContent(userTurnContent)
+        } else {
+            model.startChat(history = history).sendMessage(userTurnContent)
+        }
+        val text = response.text.orEmpty()
+        if (text.isNotEmpty()) {
+            onAccumulatedText(text)
+        }
+        return text
+    }
+
+    private suspend fun executeStreamWithUnaryFallback(
+        model: GenerativeModel,
+        history: List<Content>,
+        userTurnContent: Content,
+        onAccumulatedText: (String) -> Unit,
+    ): String {
+        if (preferUnaryOverStream) {
+            return executeUnary(model, history, userTurnContent, onAccumulatedText)
+        }
+
+        val accumulated = StringBuilder()
+        return try {
+            val stream = if (history.isEmpty()) {
+                model.generateContentStream(userTurnContent)
+            } else {
+                model.startChat(history = history).sendMessageStream(userTurnContent)
+            }
+            stream.collect { chunk ->
+                val delta = chunk.text
+                if (!delta.isNullOrEmpty()) {
+                    accumulated.append(delta)
+                    onAccumulatedText(accumulated.toString())
+                }
+            }
+            accumulated.toString()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (accumulated.isEmpty() && isStreamingFramingFailure(e)) {
+                Log.w(TAG, "Streaming SSE parse failed; switching to unary generateContent", e)
+                preferUnaryOverStream = true
+                executeUnary(model, history, userTurnContent, onAccumulatedText)
+            } else {
+                throw e
+            }
+        }
     }
 
     private suspend fun <T> runWithFallback(
@@ -137,7 +252,7 @@ class GeminiAssistantService(
             if (!isTransientAiFailure(e)) {
                 throw e
             }
-            Log.w(TAG, "Primary model hit transient error; falling back", e)
+            Log.w(TAG, "Primary model hit transient error (${e.cause?.javaClass?.simpleName ?: e.javaClass.simpleName}); falling back", e)
         }
         onBeforeFallback()
         return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallback) }
@@ -167,21 +282,24 @@ class GeminiAssistantService(
             text(effectivePrompt)
         }
 
-        val fullReply = runWithFallback(
-            primary = primary,
-            fallback = fallback,
-            onBeforeFallback = { onAccumulatedText("") },
-        ) { model ->
-            val chat = model.startChat(history = history)
-            val accumulated = StringBuilder()
-            chat.sendMessageStream(userTurnContent).collect { chunk ->
-                val delta = chunk.text
-                if (!delta.isNullOrEmpty()) {
-                    accumulated.append(delta)
-                    onAccumulatedText(accumulated.toString())
-                }
+        val fullReply = try {
+            runWithFallback(
+                primary = primary,
+                fallback = fallback,
+                onBeforeFallback = { onAccumulatedText("") },
+            ) { model ->
+                executeStreamWithUnaryFallback(
+                    model = model,
+                    history = history,
+                    userTurnContent = userTurnContent,
+                    onAccumulatedText = onAccumulatedText,
+                )
             }
-            accumulated.toString()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "AI stream failed: ${describeAiError(e)}", e)
+            throw IllegalStateException(describeAiError(e), e)
         }
 
         if (BuildConfig.DEBUG) {

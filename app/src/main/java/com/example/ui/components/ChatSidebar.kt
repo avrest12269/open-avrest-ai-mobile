@@ -61,6 +61,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.model.ChatLanguageMode
 import com.example.data.model.Conversation
 import com.example.data.model.UiState
 import com.example.localization.LocalizedStrings
@@ -518,6 +519,16 @@ private fun SidebarConversationItem(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                val convLang = ChatLanguageMode.fromCode(conversation.languageCode)
+                if (convLang != ChatLanguageMode.AUTO) {
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = convLang.chipLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (isSelected) palette.cyanGlow else palette.neonPurple.copy(alpha = 0.85f),
+                        maxLines = 1,
+                    )
+                }
             }
             Box {
                 IconButton(onClick = { menuExpanded = true }) {

@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -17,8 +18,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
@@ -27,7 +28,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.data.ai.GeminiAssistantService
-import com.example.data.preferences.LocalAppSettings
+import com.example.data.model.ChatLanguageMode
 import com.example.data.preferences.UserPreferencesStore
 import com.example.data.repository.ChatRepository
 import com.example.data.repository.GUEST_USER_ID
@@ -39,6 +40,7 @@ import com.example.ui.auth.onGoogleSignInClicked
 import com.example.ui.auth.signOutUser
 import com.example.ui.screens.ChatScreen
 import com.example.ui.screens.SettingsScreen
+import com.example.ui.theme.OledBlackPalette
 import com.example.ui.theme.OpenAvrestTheme
 import com.example.ui.viewmodel.ChatViewModel
 import com.example.voice.VoiceManager
@@ -52,16 +54,14 @@ import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-
-        // STEP 1: Configure App Check with launch intent before any UI or Firebase operations
-        configureAppCheck(this, intent)
-
-        // STEP 2: Edge-to-edge dark styling
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
         )
+        super.onCreate(savedInstanceState)
+
+        // Configure App Check with launch intent before any UI or Firebase operations
+        configureAppCheck(this, intent)
 
         setContent {
             OpenAvrestAppRoot()
@@ -82,13 +82,22 @@ private fun OpenAvrestAppRoot() {
         BuildConfig.HAS_GOOGLE_SERVICES && FirebaseApp.getApps(context).isNotEmpty()
     }
 
-    var currentUser by remember {
-        mutableStateOf<FirebaseUser?>(
-            if (isFirebaseConfigured) Firebase.auth.currentUser else null
-        )
-    }
-    DisposableEffect(isFirebaseConfigured) {
+    var currentUser by remember { mutableStateOf<FirebaseUser?>(null) }
+    var isAuthReady by remember { mutableStateOf(!isFirebaseConfigured) }
+
+    LaunchedEffect(isFirebaseConfigured) {
         if (!isFirebaseConfigured) {
+            isAuthReady = true
+            return@LaunchedEffect
+        }
+        // Let the very first frame commit immediately so SurfaceSyncGroup never times out on Firebase IPC.
+        withFrameNanos { }
+        currentUser = Firebase.auth.currentUser
+        isAuthReady = true
+    }
+
+    DisposableEffect(isFirebaseConfigured, isAuthReady) {
+        if (!isFirebaseConfigured || !isAuthReady) {
             onDispose { }
         } else {
             val listener = FirebaseAuth.AuthStateListener { auth ->
@@ -100,8 +109,8 @@ private fun OpenAvrestAppRoot() {
     }
 
     val settings = localSettingsState
-    if (settings == null) {
-        Box(modifier = Modifier.fillMaxSize().background(Color.Black))
+    if (settings == null || !isAuthReady) {
+        Box(modifier = Modifier.fillMaxSize().background(OledBlackPalette.background))
         return
     }
 
@@ -154,7 +163,13 @@ private fun OpenAvrestAppRoot() {
                 AuthScreen(
                     selectedLanguage = settings.appLanguage,
                     onLanguageSelected = { lang ->
-                        scope.launch { preferencesStore.setAppLanguage(lang) }
+                        scope.launch {
+                            preferencesStore.setAppLanguage(lang)
+                            val mappedMode = ChatLanguageMode.fromCode(lang.code)
+                            if (mappedMode != ChatLanguageMode.AUTO) {
+                                preferencesStore.setChatLanguageMode(mappedMode)
+                            }
+                        }
                     },
                     onAuthSuccess = {
                         scope.launch { preferencesStore.setGuestMode(false) }
@@ -184,7 +199,9 @@ private fun AppSessionContent(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
+    val credentialManagerLazy = remember(context) {
+        lazy(LazyThreadSafetyMode.NONE) { CredentialManager.create(context) }
+    }
 
     val viewModel: ChatViewModel = viewModel(
         key = "$currentUserId:$isGuestSession",
@@ -225,7 +242,7 @@ private fun AppSessionContent(
             isSigningIn = true
             onGoogleSignInClicked(
                 context = context,
-                credentialManager = credentialManager,
+                credentialManager = credentialManagerLazy.value,
                 onAuthSuccess = {
                     isSigningIn = false
                     showSettings = false
@@ -254,6 +271,7 @@ private fun AppSessionContent(
             onClearStatusMessage = viewModel::clearStatusMessage,
             strings = strings,
             onSelectLanguage = viewModel::updateAppLanguage,
+            onSelectChatLanguageMode = viewModel::updateChatLanguageMode,
             onSelectTheme = viewModel::updateThemeMode,
             onToggleSaveHistory = viewModel::updateSaveHistory,
             onToggleVoiceAutoRead = viewModel::updateVoiceAutoRead,
@@ -265,7 +283,7 @@ private fun AppSessionContent(
             },
             onSignOut = {
                 signOutUser(
-                    credentialManager = credentialManager,
+                    credentialManager = credentialManagerLazy.value,
                     scope = scope,
                     onSignOutComplete = {
                         showSettings = false

@@ -132,8 +132,8 @@ fun AvrestEmblemLogo(
                     )
             )
         }
-        Image(
-            painter = painterResource(id = R.drawable.ic_avrest_emblem_1797442229923),
+        AsyncImage(
+            model = R.drawable.ic_avrest_emblem_1797442229923,
             contentDescription = "Open Avrest AI",
             contentScale = ContentScale.Crop,
             modifier = Modifier
@@ -626,11 +626,10 @@ fun ModernMessageInputBar(
                         }
 
                         Box {
-                            val modeLabel = when (chatLanguageMode) {
-                                ChatLanguageMode.AUTO -> strings.autoDetect
-                                ChatLanguageMode.KURDISH_SORANI -> "کوردی"
-                                ChatLanguageMode.ARABIC -> "عربي"
-                                ChatLanguageMode.ENGLISH -> "EN"
+                            val modeLabel = if (chatLanguageMode == ChatLanguageMode.AUTO) {
+                                strings.autoDetect
+                            } else {
+                                chatLanguageMode.chipLabel
                             }
                             Surface(
                                 shape = RoundedCornerShape(50),
@@ -657,6 +656,7 @@ fun ModernMessageInputBar(
                                         text = modeLabel,
                                         style = MaterialTheme.typography.labelSmall,
                                         color = palette.textPrimary,
+                                        maxLines = 1,
                                     )
                                 }
                             }
@@ -666,23 +666,35 @@ fun ModernMessageInputBar(
                                 onDismissRequest = { showLanguageMenu = false },
                                 containerColor = palette.surfaceElevated,
                             ) {
-                                listOf(
-                                    ChatLanguageMode.AUTO to "${strings.autoDetect} (Sorani / AR / EN)",
-                                    ChatLanguageMode.KURDISH_SORANI to "کوردی (سۆرانی)",
-                                    ChatLanguageMode.ARABIC to "العربية",
-                                    ChatLanguageMode.ENGLISH to "English",
-                                ).forEach { (mode, label) ->
+                                ChatLanguageMode.entries.forEach { mode ->
+                                    val isSelected = mode == chatLanguageMode
+                                    val label = if (mode == ChatLanguageMode.AUTO) {
+                                        "${strings.autoDetect} (Sorani / Badînî / AR / EN)"
+                                    } else {
+                                        mode.menuLabel
+                                    }
                                     DropdownMenuItem(
+                                        trailingIcon = if (isSelected) {
+                                            {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Check,
+                                                    contentDescription = null,
+                                                    tint = palette.cyanGlow,
+                                                    modifier = Modifier.size(16.dp),
+                                                )
+                                            }
+                                        } else null,
                                         text = {
                                             Text(
                                                 text = label,
-                                                color = if (mode == chatLanguageMode) palette.cyanGlow else palette.textPrimary,
+                                                color = if (isSelected) palette.cyanGlow else palette.textPrimary,
                                             )
                                         },
                                         onClick = {
                                             onChangeChatLanguageMode(mode)
                                             showLanguageMenu = false
                                         },
+                                        modifier = Modifier.testTag("chat_language_option_${mode.code}"),
                                     )
                                 }
                             }

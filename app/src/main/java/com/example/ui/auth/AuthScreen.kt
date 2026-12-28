@@ -10,7 +10,6 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -22,6 +21,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
@@ -60,9 +60,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
@@ -238,7 +238,9 @@ fun AuthScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
+    val credentialManagerLazy = remember(context) {
+        lazy(LazyThreadSafetyMode.NONE) { CredentialManager.create(context) }
+    }
     val strings = AppStrings.forLanguage(selectedLanguage)
     val palette = LocalAvrestColors.current
 
@@ -252,10 +254,10 @@ fun AuthScreen(
             return@LaunchedEffect
         }
         withFrameNanos { }
-        delay(250L)
+        delay(600L)
         attemptAutoSignIn(
             context = context,
-            credentialManager = credentialManager,
+            credentialManager = credentialManagerLazy.value,
             onAuthSuccess = {
                 isAutoChecking = false
                 onAuthSuccess()
@@ -316,38 +318,54 @@ fun AuthScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
-            // Language switcher at top
-            Row(
+            // Language switcher at top (2x2 grid for Sorani, Kurmanji/Badini, Arabic, English)
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                color = palette.surface.copy(alpha = 0.9f),
+                border = androidx.compose.foundation.BorderStroke(1.dp, palette.borderSubtle),
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 8.dp),
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically,
+                    .padding(top = 8.dp)
+                    .widthIn(max = 380.dp)
+                    .fillMaxWidth(),
             ) {
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = palette.surface.copy(alpha = 0.9f),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, palette.borderSubtle),
+                Column(
+                    modifier = Modifier.padding(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Row(modifier = Modifier.padding(4.dp)) {
-                        AppLanguage.entries.forEach { lang ->
-                            val isSelected = lang == selectedLanguage
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(50))
-                                    .background(
-                                        if (isSelected) palette.accentGradient
-                                        else Brush.linearGradient(listOf(Color.Transparent, Color.Transparent))
+                    AppLanguage.entries.chunked(2).forEach { rowLangs ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            rowLangs.forEach { lang ->
+                                val isSelected = lang == selectedLanguage
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(
+                                            if (isSelected) palette.accentGradient
+                                            else Brush.linearGradient(
+                                                listOf(Color.Transparent, Color.Transparent)
+                                            )
+                                        )
+                                        .clickable { onLanguageSelected(lang) }
+                                        .padding(horizontal = 10.dp, vertical = 10.dp)
+                                        .testTag("auth_language_option_${lang.code}"),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = lang.shortLabel,
+                                        style = MaterialTheme.typography.labelLarge.copy(
+                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                        ),
+                                        color = if (isSelected) Color.White else palette.textSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        textAlign = TextAlign.Center,
                                     )
-                                    .clickable { onLanguageSelected(lang) }
-                                    .padding(horizontal = 14.dp, vertical = 8.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    text = lang.nativeLabel,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = if (isSelected) Color.White else palette.textSecondary,
-                                )
+                                }
                             }
                         }
                     }
@@ -378,8 +396,8 @@ fun AuthScreen(
                                 )
                             )
                     )
-                    Image(
-                        painter = painterResource(id = R.drawable.ic_avrest_emblem_1797442229923),
+                    AsyncImage(
+                        model = R.drawable.ic_avrest_emblem_1797442229923,
                         contentDescription = strings.appName,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
@@ -457,7 +475,7 @@ fun AuthScreen(
                         isLoading = true
                         onGoogleSignInClicked(
                             context = context,
-                            credentialManager = credentialManager,
+                            credentialManager = credentialManagerLazy.value,
                             onAuthSuccess = {
                                 isLoading = false
                                 onAuthSuccess()
@@ -558,7 +576,7 @@ fun AuthScreen(
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = "Powered by Gemini & App Check",
+                        text = "Powered by Avrest",
                         style = MaterialTheme.typography.labelSmall,
                         color = palette.textMuted,
                     )

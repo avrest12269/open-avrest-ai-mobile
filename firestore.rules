@@ -35,11 +35,11 @@ service cloud.firestore {
     // --- ENTITY VALIDATION HELPERS ---
 
     function isValidLanguage(code) {
-      return code is string && code in ['en', 'ckb', 'ar'];
+      return code is string && code in ['en', 'ckb', 'kmr', 'ar'];
     }
 
     function isValidConversationLanguage(code) {
-      return code is string && code in ['auto', 'en', 'ckb', 'ar'];
+      return code is string && code in ['auto', 'en', 'ckb', 'kmr', 'ar'];
     }
 
     function isValidThemeMode(mode) {

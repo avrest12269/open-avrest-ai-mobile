@@ -294,7 +294,7 @@ private fun MainChatScaffold(
     onRetryError: () -> Unit,
     onDismissError: () -> Unit,
     speakingMessageId: String?,
-    onToggleSpeak: (String, String) -> Unit,
+    onToggleSpeak: (String, String, String) -> Unit,
     onRegenerate: () -> Unit,
     composerText: String,
     onComposerTextChange: (String) -> Unit,
@@ -462,7 +462,7 @@ private fun MainChatScaffold(
                                     isLastAssistantMessage = index == lastModelIndex && !isGenerating,
                                     isSpeaking = speakingMessageId == msg.id,
                                     strings = strings,
-                                    onToggleSpeak = { onToggleSpeak(msg.id, msg.text) },
+                                    onToggleSpeak = { onToggleSpeak(msg.id, msg.text, msg.languageHint) },
                                     onRegenerate = onRegenerate,
                                 )
                             }
