@@ -315,7 +315,7 @@ fun SettingsScreen(
                         ChatLanguageMode.entries.forEach { mode ->
                             val selected = settings.chatLanguageMode == mode
                             val label = if (mode == ChatLanguageMode.AUTO) {
-                                "${strings.autoDetect} (سۆرانی / کوردی بادینی / AR / EN)"
+                                "${strings.autoDetect} (کوردی / AR / EN)"
                             } else {
                                 mode.menuLabel
                             }

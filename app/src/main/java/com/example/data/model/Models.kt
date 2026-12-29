@@ -12,13 +12,71 @@ enum class AppLanguage(
     val shortLabel: String,
     val speechLocaleTag: String,
     val isRtl: Boolean,
+    val isKurdish: Boolean = false,
+    val dialectLabel: String? = null,
 ) {
-    KURDISH_SORANI("ckb", "کوردی (سۆرانی)", "کوردی (سۆرانی)", "ckb-IQ", true),
-    KURDISH_KURMANJI("kmr", "کوردی بادینی", "کوردی بادینی", "kmr-IQ", true),
+    KURDISH_SORANI(
+        code = "ckb",
+        nativeLabel = "کوردی (سۆرانی)",
+        shortLabel = "کوردی (سۆرانی)",
+        speechLocaleTag = "ckb-IQ",
+        isRtl = true,
+        isKurdish = true,
+        dialectLabel = "کوردی سۆرانی",
+    ),
+    KURDISH_KURMANJI(
+        code = "kmr",
+        nativeLabel = "کوردی بادینی",
+        shortLabel = "کوردی بادینی",
+        speechLocaleTag = "kmr-IQ",
+        isRtl = true,
+        isKurdish = true,
+        dialectLabel = "کوردی بادینی (کورمانجی)",
+    ),
+    KURDISH_HAWRAMI(
+        code = "hac",
+        nativeLabel = "کوردی هەورامی",
+        shortLabel = "کوردی هەورامی",
+        speechLocaleTag = "ckb-IQ",
+        isRtl = true,
+        isKurdish = true,
+        dialectLabel = "کوردی هەورامی",
+    ),
+    KURDISH_ZAZAKI(
+        code = "diq",
+        nativeLabel = "کوردی زازاکی",
+        shortLabel = "کوردی زازاکی",
+        speechLocaleTag = "ckb-IQ",
+        isRtl = true,
+        isKurdish = true,
+        dialectLabel = "کوردی زازاکی",
+    ),
+    KURDISH_LAKI(
+        code = "lki",
+        nativeLabel = "کوردی لەکی",
+        shortLabel = "کوردی لەکی",
+        speechLocaleTag = "ckb-IQ",
+        isRtl = true,
+        isKurdish = true,
+        dialectLabel = "کوردی لەکی",
+    ),
     ARABIC("ar", "العربية", "العربية", "ar-IQ", true),
     ENGLISH("en", "English", "English", "en-US", false);
 
     companion object {
+        val kurdishDialects: List<AppLanguage> = listOf(
+            KURDISH_SORANI,
+            KURDISH_KURMANJI,
+            KURDISH_HAWRAMI,
+            KURDISH_ZAZAKI,
+            KURDISH_LAKI,
+        )
+
+        val nonKurdishLanguages: List<AppLanguage> = listOf(
+            ARABIC,
+            ENGLISH,
+        )
+
         fun fromCode(raw: String?): AppLanguage =
             entries.firstOrNull { it.code == raw } ?: ENGLISH
     }
@@ -30,9 +88,12 @@ enum class ChatLanguageMode(
     val menuLabel: String,
     val speechLocaleTag: String?,
 ) {
-    AUTO("auto", "Auto", "Auto (سۆرانی / کوردی بادینی / AR / EN)", null),
+    AUTO("auto", "Auto", "Auto (کوردی / AR / EN)", null),
     KURDISH_SORANI("ckb", "سۆرانی", "کوردی (سۆرانی)", "ckb-IQ"),
     KURDISH_KURMANJI("kmr", "بادینی", "کوردی بادینی", "kmr-IQ"),
+    KURDISH_HAWRAMI("hac", "هەورامی", "کوردی هەورامی", "ckb-IQ"),
+    KURDISH_ZAZAKI("diq", "زازاکی", "کوردی زازاکی", "ckb-IQ"),
+    KURDISH_LAKI("lki", "لەکی", "کوردی لەکی", "ckb-IQ"),
     ARABIC("ar", "عربي", "العربية", "ar-IQ"),
     ENGLISH("en", "EN", "English", "en-US");
 

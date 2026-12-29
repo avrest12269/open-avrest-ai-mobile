@@ -115,6 +115,15 @@ test("Owner can create and partially update UserProfile; cross-user and ghost fi
     })
   );
 
+  for (const dialect of ["hac", "diq", "lki"]) {
+    await assertSucceeds(
+      aliceDb.collection("users").doc(ALICE_UID).update({
+        preferredLanguage: dialect,
+        updatedAt: new Date(Date.now() - 500),
+      })
+    );
+  }
+
   // Ghost field & invalid enum rejected
   await assertFails(
     aliceDb.collection("users").doc(ALICE_UID).update({

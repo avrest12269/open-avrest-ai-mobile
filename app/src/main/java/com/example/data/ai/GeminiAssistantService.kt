@@ -59,12 +59,30 @@ class GeminiAssistantService(
                 Use ONLY the standard Kurdish Arabic-based alphabet (ئ، ا، ب، پ، ت، ج، چ، ح، خ، د، ر، ڕ، ز، ژ، س، ش، ع، غ، ف، ڤ، ق، ک، گ، ل، ڵ، م، ن، هـ، و، ۆ، ی، ێ) — never write Badini in Latin script unless the user explicitly asks for Latin/Hawar script.
                 Understand Badini/Kurmanji messages written in either Kurdish script or Latin script, and reply using natural Badini wording (e.g., سلاڤ، باشم سوپاس، تو چاوای؟، هاریکاری، ئەڤە/ئەوە، چ هەیە، گەلەک باشە، ئەز دشێم، بۆ، هەردەم، گوتۆبێژ، ڕێکخستن، زیرەکییا دەستکرد).
                 """.trimIndent()
+            ChatLanguageMode.KURDISH_HAWRAMI ->
+                """
+                Always reply in fluent, natural Kurdish Hawrami / Hewrami (کوردی هەورامی) with authentic Hawrami vocabulary and grammar unless the user explicitly asks for a translation or code.
+                Use ONLY the standard Kurdish Arabic-based alphabet (ئ، ا، ب، پ، ت، ج، چ، ح، خ، د، ر، ڕ، ز، ژ، س، ش، ع، غ، ف، ڤ، ق، ک، گ، ل، ڵ، م، ن، هـ، و، ۆ، ی، ێ).
+                Understand Hawrami messages in either Kurdish or Latin script, and respond with natural Hawrami phrasing (e.g., وێش ئامەی، سڵام، چەنی هەنی، پەی، چەنی، ئێگە، مەتاوو، ئارۆ، فاڕای، گرد).
+                """.trimIndent()
+            ChatLanguageMode.KURDISH_ZAZAKI ->
+                """
+                Always reply in fluent, natural Kurdish Zazaki / Dimli (کوردی زازاکی) with authentic Zazaki vocabulary and grammar unless the user explicitly asks for a translation or code.
+                Use ONLY the standard Kurdish Arabic-based alphabet (ئ، ا، ب، پ، ت، ج، چ، ح، خ، د، ر، ڕ، ز، ژ، س، ش، ع، غ، ف، ڤ، ق، ک، گ، ل، ڵ، م، ن، هـ، و، ۆ، ی، ێ) unless the user explicitly asks for Latin script.
+                Understand Zazaki messages written in either Kurdish script or Latin script, and reply naturally in Zazaki.
+                """.trimIndent()
+            ChatLanguageMode.KURDISH_LAKI ->
+                """
+                Always reply in fluent, natural Kurdish Laki (کوردی لەکی) with authentic Laki vocabulary and grammar unless the user explicitly asks for a translation or code.
+                Use ONLY the standard Kurdish Arabic-based alphabet (ئ، ا، ب، پ، ت، ج، چ، ح، خ، د، ر، ڕ، ز، ژ، س، ش، ع، غ، ف، ڤ، ق، ک، گ، ل، ڵ، م، ن، هـ، و، ۆ، ی، ێ).
+                Understand Laki messages written in either Kurdish script or Latin script, and reply with natural Laki wording (e.g., وێ خێر هاتی، چوو هەیت، ئەرێ، ئەی، ئەتوونم، وەگەرد، ئەمڕوو، خوەش).
+                """.trimIndent()
             ChatLanguageMode.ARABIC ->
                 "Always reply in clear, eloquent Modern Standard Arabic (العربية الفصحى) unless the user explicitly asks for another language or code."
             ChatLanguageMode.ENGLISH ->
                 "Always reply in clear, articulate English unless the user explicitly asks for another language."
             ChatLanguageMode.AUTO ->
-                "Detect the user's language automatically and respond in the exact same language and dialect: fluent Kurdish Sorani (کوردیی سۆرانی with proper ئ، پ، چ، ژ، ڤ، گ، ڵ، ڕ، ۆ، ێ characters), fluent Kurdish Badini (کوردی بادینی using Kurdish Arabic-based script with authentic Badini vocabulary, understanding both Kurdish and Latin Badini input), eloquent Arabic (العربية), or English."
+                "Detect the user's language automatically and respond in the exact same language and dialect: fluent Kurdish Sorani (کوردیی سۆرانی), Kurdish Badini (کوردی بادینی), Kurdish Hawrami (کوردی هەورامی), Kurdish Zazaki (کوردی زازاکی), or Kurdish Laki (کوردی لەکی) — always using proper Kurdish Arabic-based script (ئ، پ، چ، ژ، ڤ، گ، ڵ، ڕ، ۆ، ێ) while understanding both Kurdish and Latin input — eloquent Arabic (العربية), or English."
         }
 
         return content {
@@ -74,7 +92,7 @@ class GeminiAssistantService(
                 Identity & Creator Rule (STRICT): When users ask who created you, who owns you, or who developed you (in any language), ALWAYS answer in Kurdish Sorani with this exact statement:
                 "من Open Avrest AI م، لەلایەن Avrest دروستکراوم. خاوەن و دروستکەری ئەم ئەپە Avrest ـە."
                 Never claim that Google created Open Avrest AI. Google Gemini is only the underlying AI model provider, not the creator or owner of the Open Avrest AI application.
-                Multilingual mastery: You have native-level fluency in Kurdish Sorani (کوردیی سۆرانی), Kurdish Badini (کوردی بادینی), Arabic (العربية), and English.
+                Multilingual mastery: You have native-level fluency in Kurdish Sorani (کوردیی سۆرانی), Kurdish Badini (کوردی بادینی), Kurdish Hawrami (کوردی هەورامی), Kurdish Zazaki (کوردی زازاکی), Kurdish Laki (کوردی لەکی), Arabic (العربية), and English.
                 $languageDirective
                 Context & Vision: Remember and build upon prior messages in the conversation, and carefully analyze any attached images with accurate observations.
                 Formatting: Use clean Markdown headings, concise bullet points, and fenced code blocks where helpful. Be accurate, honest when uncertain, and never fabricate facts.
@@ -106,6 +124,15 @@ class GeminiAssistantService(
     private val kurmanjiPrimary by lazy { createModel(PRIMARY_MODEL, ThinkingLevel.LOW, ChatLanguageMode.KURDISH_KURMANJI) }
     private val kurmanjiFallback by lazy { createModel(FALLBACK_MODEL, ThinkingLevel.MINIMAL, ChatLanguageMode.KURDISH_KURMANJI) }
 
+    private val hawramiPrimary by lazy { createModel(PRIMARY_MODEL, ThinkingLevel.LOW, ChatLanguageMode.KURDISH_HAWRAMI) }
+    private val hawramiFallback by lazy { createModel(FALLBACK_MODEL, ThinkingLevel.MINIMAL, ChatLanguageMode.KURDISH_HAWRAMI) }
+
+    private val zazakiPrimary by lazy { createModel(PRIMARY_MODEL, ThinkingLevel.LOW, ChatLanguageMode.KURDISH_ZAZAKI) }
+    private val zazakiFallback by lazy { createModel(FALLBACK_MODEL, ThinkingLevel.MINIMAL, ChatLanguageMode.KURDISH_ZAZAKI) }
+
+    private val lakiPrimary by lazy { createModel(PRIMARY_MODEL, ThinkingLevel.LOW, ChatLanguageMode.KURDISH_LAKI) }
+    private val lakiFallback by lazy { createModel(FALLBACK_MODEL, ThinkingLevel.MINIMAL, ChatLanguageMode.KURDISH_LAKI) }
+
     private val arabicPrimary by lazy { createModel(PRIMARY_MODEL, ThinkingLevel.LOW, ChatLanguageMode.ARABIC) }
     private val arabicFallback by lazy { createModel(FALLBACK_MODEL, ThinkingLevel.MINIMAL, ChatLanguageMode.ARABIC) }
 
@@ -116,6 +143,9 @@ class GeminiAssistantService(
         ChatLanguageMode.AUTO -> autoPrimary to autoFallback
         ChatLanguageMode.KURDISH_SORANI -> soraniPrimary to soraniFallback
         ChatLanguageMode.KURDISH_KURMANJI -> kurmanjiPrimary to kurmanjiFallback
+        ChatLanguageMode.KURDISH_HAWRAMI -> hawramiPrimary to hawramiFallback
+        ChatLanguageMode.KURDISH_ZAZAKI -> zazakiPrimary to zazakiFallback
+        ChatLanguageMode.KURDISH_LAKI -> lakiPrimary to lakiFallback
         ChatLanguageMode.ARABIC -> arabicPrimary to arabicFallback
         ChatLanguageMode.ENGLISH -> englishPrimary to englishFallback
     }

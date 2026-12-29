@@ -10,6 +10,7 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -44,6 +45,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -59,11 +61,14 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
@@ -76,6 +81,7 @@ import com.example.R
 import com.example.data.model.AppLanguage
 import com.example.localization.AppStrings
 import com.example.ui.theme.LocalAvrestColors
+import com.example.ui.theme.VazirmatnFamily
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
@@ -318,55 +324,157 @@ fun AuthScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
-            // Language switcher at top (2x2 grid for Sorani, Kurmanji/Badini, Arabic, English)
-            Surface(
-                shape = RoundedCornerShape(22.dp),
-                color = palette.surface.copy(alpha = 0.9f),
-                border = androidx.compose.foundation.BorderStroke(1.dp, palette.borderSubtle),
+            // Top language selector group: Arabic & English kept at the top + 5 Kurdish dialects directly below
+            Column(
                 modifier = Modifier
                     .padding(top = 8.dp)
                     .widthIn(max = 380.dp)
                     .fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Column(
-                    modifier = Modifier.padding(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                // Existing top language selection panel (Arabic & English)
+                Surface(
+                    shape = RoundedCornerShape(22.dp),
+                    color = palette.surface.copy(alpha = 0.9f),
+                    border = BorderStroke(1.dp, palette.borderSubtle),
+                    modifier = Modifier.fillMaxWidth(),
                 ) {
-                    AppLanguage.entries.chunked(2).forEach { rowLangs ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            rowLangs.forEach { lang ->
-                                val isSelected = lang == selectedLanguage
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .heightIn(min = 48.dp)
-                                        .clip(RoundedCornerShape(16.dp))
-                                        .background(
-                                            if (isSelected) palette.accentGradient
-                                            else Brush.linearGradient(
-                                                listOf(Color.Transparent, Color.Transparent)
-                                            )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        AppLanguage.nonKurdishLanguages.forEach { lang ->
+                            val isSelected = lang == selectedLanguage
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(
+                                        if (isSelected) palette.accentGradient
+                                        else Brush.linearGradient(
+                                            listOf(Color.Transparent, Color.Transparent)
                                         )
-                                        .clickable { onLanguageSelected(lang) }
-                                        .padding(horizontal = 10.dp, vertical = 10.dp)
-                                        .testTag("auth_language_option_${lang.code}"),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(
-                                        text = lang.shortLabel,
-                                        style = MaterialTheme.typography.labelLarge.copy(
-                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                        ),
-                                        color = if (isSelected) Color.White else palette.textSecondary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        textAlign = TextAlign.Center,
                                     )
-                                }
+                                    .clickable { onLanguageSelected(lang) }
+                                    .padding(horizontal = 10.dp, vertical = 10.dp)
+                                    .testTag("auth_language_option_${lang.code}"),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = lang.shortLabel,
+                                    style = MaterialTheme.typography.labelLarge.copy(
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                    ),
+                                    color = if (isSelected) Color.White else palette.textSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    textAlign = TextAlign.Center,
+                                )
                             }
+                        }
+                    }
+                }
+
+                // New compact Kurdish dialect selection section directly below the top panel
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                    val neonSectionBorder = remember(palette.neonPurple, palette.electricBlue) {
+                        Brush.linearGradient(
+                            colors = listOf(
+                                palette.neonPurple.copy(alpha = 0.52f),
+                                palette.electricBlue.copy(alpha = 0.48f),
+                            )
+                        )
+                    }
+                    val subtleButtonBorder = remember(palette.neonPurple, palette.electricBlue) {
+                        Brush.linearGradient(
+                            colors = listOf(
+                                palette.neonPurple.copy(alpha = 0.28f),
+                                palette.electricBlue.copy(alpha = 0.24f),
+                            )
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = palette.surface.copy(alpha = 0.86f),
+                        border = BorderStroke(1.dp, neonSectionBorder),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("kurdish_dialect_section"),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            // Row 1: Sorani (right) & Badini Kurmanji (left)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                KurdishDialectChip(
+                                    language = AppLanguage.KURDISH_SORANI,
+                                    selected = selectedLanguage == AppLanguage.KURDISH_SORANI,
+                                    selectedBrush = palette.accentGradient,
+                                    unselectedBorder = subtleButtonBorder,
+                                    unselectedBackground = palette.surfaceElevated.copy(alpha = 0.65f),
+                                    unselectedTextColor = palette.textPrimary.copy(alpha = 0.88f),
+                                    onClick = { onLanguageSelected(AppLanguage.KURDISH_SORANI) },
+                                    modifier = Modifier.weight(0.92f),
+                                )
+                                KurdishDialectChip(
+                                    language = AppLanguage.KURDISH_KURMANJI,
+                                    selected = selectedLanguage == AppLanguage.KURDISH_KURMANJI,
+                                    selectedBrush = palette.accentGradient,
+                                    unselectedBorder = subtleButtonBorder,
+                                    unselectedBackground = palette.surfaceElevated.copy(alpha = 0.65f),
+                                    unselectedTextColor = palette.textPrimary.copy(alpha = 0.88f),
+                                    onClick = { onLanguageSelected(AppLanguage.KURDISH_KURMANJI) },
+                                    modifier = Modifier.weight(1.08f),
+                                )
+                            }
+                            // Row 2: Hawrami (right) & Zazaki (left)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                KurdishDialectChip(
+                                    language = AppLanguage.KURDISH_HAWRAMI,
+                                    selected = selectedLanguage == AppLanguage.KURDISH_HAWRAMI,
+                                    selectedBrush = palette.accentGradient,
+                                    unselectedBorder = subtleButtonBorder,
+                                    unselectedBackground = palette.surfaceElevated.copy(alpha = 0.65f),
+                                    unselectedTextColor = palette.textPrimary.copy(alpha = 0.88f),
+                                    onClick = { onLanguageSelected(AppLanguage.KURDISH_HAWRAMI) },
+                                    modifier = Modifier.weight(1f),
+                                )
+                                KurdishDialectChip(
+                                    language = AppLanguage.KURDISH_ZAZAKI,
+                                    selected = selectedLanguage == AppLanguage.KURDISH_ZAZAKI,
+                                    selectedBrush = palette.accentGradient,
+                                    unselectedBorder = subtleButtonBorder,
+                                    unselectedBackground = palette.surfaceElevated.copy(alpha = 0.65f),
+                                    unselectedTextColor = palette.textPrimary.copy(alpha = 0.88f),
+                                    onClick = { onLanguageSelected(AppLanguage.KURDISH_ZAZAKI) },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                            // Row 3: Laki centered for a visually balanced 2 + 2 + 1 grid
+                            KurdishDialectChip(
+                                language = AppLanguage.KURDISH_LAKI,
+                                selected = selectedLanguage == AppLanguage.KURDISH_LAKI,
+                                selectedBrush = palette.accentGradient,
+                                unselectedBorder = subtleButtonBorder,
+                                unselectedBackground = palette.surfaceElevated.copy(alpha = 0.65f),
+                                unselectedTextColor = palette.textPrimary.copy(alpha = 0.88f),
+                                onClick = { onLanguageSelected(AppLanguage.KURDISH_LAKI) },
+                                modifier = Modifier
+                                    .fillMaxWidth(0.56f)
+                                    .widthIn(min = 148.dp),
+                            )
                         }
                     }
                 }
@@ -583,5 +691,52 @@ fun AuthScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun KurdishDialectChip(
+    language: AppLanguage,
+    selected: Boolean,
+    selectedBrush: Brush,
+    unselectedBorder: Brush,
+    unselectedBackground: Color,
+    unselectedTextColor: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val label = language.dialectLabel ?: language.shortLabel
+    val shape = RoundedCornerShape(14.dp)
+    Box(
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .clip(shape)
+            .background(
+                if (selected) selectedBrush
+                else Brush.linearGradient(listOf(unselectedBackground, unselectedBackground))
+            )
+            .border(
+                width = if (selected) 1.2.dp else 1.dp,
+                brush = if (selected) selectedBrush else unselectedBorder,
+                shape = shape,
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 10.dp)
+            .testTag("auth_language_option_${language.code}"),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge.copy(
+                fontFamily = VazirmatnFamily,
+                fontSize = 13.sp,
+                lineHeight = 17.sp,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            ),
+            color = if (selected) Color.White else unselectedTextColor,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+        )
     }
 }
