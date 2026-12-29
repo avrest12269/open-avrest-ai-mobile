@@ -30,9 +30,11 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PersonOutline
+import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.WorkspacePremium
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -63,6 +65,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.model.ChatLanguageMode
 import com.example.data.model.Conversation
+import com.example.data.model.PlanLimits
+import com.example.data.model.PlanTier
 import com.example.data.model.UiState
 import com.example.localization.LocalizedStrings
 import com.example.ui.theme.LocalAvrestColors
@@ -79,6 +83,9 @@ fun ChatSidebarContent(
     onTogglePin: (String, Boolean) -> Unit,
     onDeleteConversation: (String) -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenPremium: () -> Unit = {},
+    onOpenMemory: () -> Unit = {},
+    planTier: PlanTier = PlanTier.FREE,
     userDisplayName: String,
     userEmail: String,
     isGuestSession: Boolean = false,
@@ -324,6 +331,80 @@ fun ChatSidebarContent(
         }
 
         HorizontalDivider(color = palette.borderSubtle, thickness = 1.dp)
+        Spacer(modifier = Modifier.height(10.dp))
+
+        // Quick shortcuts: Plan / Upgrade + Smart AI Memory
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = if (planTier == PlanTier.PREMIUM) palette.cyanGlow.copy(alpha = 0.14f) else palette.neonPurple.copy(alpha = 0.16f),
+                border = BorderStroke(
+                    1.dp,
+                    if (planTier == PlanTier.PREMIUM) palette.cyanGlow.copy(alpha = 0.5f) else palette.neonPurple.copy(alpha = 0.5f),
+                ),
+                modifier = Modifier
+                    .weight(1.2f)
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable(onClick = onOpenPremium)
+                    .testTag("sidebar_premium_button"),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.WorkspacePremium,
+                        contentDescription = null,
+                        tint = if (planTier == PlanTier.PREMIUM) palette.cyanGlow else palette.neonPurple,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = if (planTier == PlanTier.PREMIUM) strings.planPremiumLabel
+                        else "${strings.planPremiumLabel} ${PlanLimits.PREMIUM_MONTHLY_PRICE_USD}",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = palette.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = palette.surface,
+                border = BorderStroke(1.dp, palette.borderSubtle),
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable(onClick = onOpenMemory)
+                    .testTag("sidebar_memory_button"),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Psychology,
+                        contentDescription = null,
+                        tint = palette.cyanGlow,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = strings.memoryTitle,
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = palette.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
         Spacer(modifier = Modifier.height(10.dp))
 
         if (isGuestSession) {

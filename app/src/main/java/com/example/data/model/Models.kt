@@ -103,6 +103,83 @@ enum class ChatLanguageMode(
     }
 }
 
+enum class PlanTier(val code: String) {
+    FREE("free"),
+    PREMIUM("premium");
+
+    companion object {
+        fun fromCode(raw: String?): PlanTier =
+            entries.firstOrNull { it.code.equals(raw, ignoreCase = true) } ?: FREE
+    }
+}
+
+data class PlanLimits(
+    val tier: PlanTier,
+    val maxDailyChats: Int,
+    val maxDailyImageUploads: Int,
+    val maxDailyPdfAnalyses: Int,
+    val maxDailyImageGenerations: Int,
+    val maxMemories: Int,
+    val maxHistoryTurns: Int,
+    val maxHistoryCharsPerMessage: Int,
+    val maxOutputTokens: Int,
+    val adsEnabled: Boolean,
+    val deepReasoningEnabled: Boolean,
+) {
+    companion object {
+        const val PREMIUM_MONTHLY_PRICE_USD = "$4.00"
+        const val PREMIUM_PRODUCT_ID = "open_avrest_premium_monthly"
+
+        val FREE = PlanLimits(
+            tier = PlanTier.FREE,
+            maxDailyChats = 30,
+            maxDailyImageUploads = 4,
+            maxDailyPdfAnalyses = 2,
+            maxDailyImageGenerations = 0,
+            maxMemories = 5,
+            maxHistoryTurns = 12,
+            maxHistoryCharsPerMessage = 1600,
+            maxOutputTokens = 2048,
+            adsEnabled = true,
+            deepReasoningEnabled = false,
+        )
+
+        val PREMIUM = PlanLimits(
+            tier = PlanTier.PREMIUM,
+            maxDailyChats = 300,
+            maxDailyImageUploads = 40,
+            maxDailyPdfAnalyses = 30,
+            maxDailyImageGenerations = 20,
+            maxMemories = 20,
+            maxHistoryTurns = 24,
+            maxHistoryCharsPerMessage = 3200,
+            maxOutputTokens = 4096,
+            adsEnabled = false,
+            deepReasoningEnabled = true,
+        )
+
+        fun forTier(tier: PlanTier): PlanLimits = when (tier) {
+            PlanTier.FREE -> FREE
+            PlanTier.PREMIUM -> PREMIUM
+        }
+    }
+}
+
+enum class AiToolMode(val code: String) {
+    GENERAL("general"),
+    REASONING("reasoning"),
+    CODING("coding"),
+    TRANSLATOR("translator"),
+    STUDY("study"),
+    PDF("pdf"),
+    IMAGE_GEN("image_gen");
+
+    companion object {
+        fun fromCode(raw: String?): AiToolMode =
+            entries.firstOrNull { it.code == raw } ?: GENERAL
+    }
+}
+
 @Keep
 @IgnoreExtraProperties
 data class UserProfile(
@@ -114,6 +191,64 @@ data class UserProfile(
     val themeMode: String = "oled_black",
     val saveHistoryEnabled: Boolean = true,
     val voiceAutoReadEnabled: Boolean = false,
+    // Read-only server-verified subscription fields (clients cannot modify these in firestore.rules)
+    val subscriptionTier: String = PlanTier.FREE.code,
+    val subscriptionStatus: String = "inactive",
+    val subscriptionProductId: String? = null,
+    val subscriptionProvider: String? = null,
+    val subscriptionExpiresAt: Timestamp? = null,
+    val subscriptionAutoRenew: Boolean = false,
+    @ServerTimestamp val subscriptionUpdatedAt: Timestamp? = null,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+) {
+    fun hasVerifiedActivePremium(nowSeconds: Long = System.currentTimeMillis() / 1000L): Boolean {
+        if (!subscriptionTier.equals(PlanTier.PREMIUM.code, ignoreCase = true)) return false
+        if (!subscriptionStatus.equals("active", ignoreCase = true) &&
+            !subscriptionStatus.equals("canceled", ignoreCase = true)
+        ) {
+            return false
+        }
+        val expires = subscriptionExpiresAt ?: return false
+        return expires.seconds > nowSeconds
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class DailyUsage(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val dateKey: String = "",
+    val chatCount: Long = 0L,
+    val imageUploadCount: Long = 0L,
+    val pdfAnalysisCount: Long = 0L,
+    val imageGenCount: Long = 0L,
+    val tokensEstimate: Long = 0L,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+)
+
+enum class MemoryCategory(val code: String) {
+    PREFERENCE("preference"),
+    LANGUAGE("language"),
+    STUDY("study"),
+    WORK("work"),
+    GENERAL("general");
+
+    companion object {
+        fun fromCode(raw: String?): MemoryCategory =
+            entries.firstOrNull { it.code == raw } ?: GENERAL
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class AiMemoryItem(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val content: String = "",
+    val category: String = MemoryCategory.GENERAL.code,
+    val enabled: Boolean = true,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
 )

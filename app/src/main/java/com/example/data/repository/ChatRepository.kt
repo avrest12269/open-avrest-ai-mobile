@@ -6,9 +6,14 @@ import android.net.Uri
 import com.example.R
 import com.example.data.firebase.OperationType
 import com.example.data.firebase.handleFirestoreError
+import com.example.data.model.AiMemoryItem
 import com.example.data.model.AppLanguage
 import com.example.data.model.ChatMessage
 import com.example.data.model.Conversation
+import com.example.data.model.DailyUsage
+import com.example.data.model.MemoryCategory
+import com.example.data.model.PlanLimits
+import com.example.data.model.PlanTier
 import com.example.data.model.UserProfile
 import com.example.ui.theme.AppThemeMode
 import com.google.firebase.Firebase
@@ -85,6 +90,25 @@ class ChatRepository(
         )
     }
 
+    override suspend fun refreshUserProfile(userId: String): Result<UserProfile?> {
+        val docPath = "users/$userId"
+        return try {
+            val uid = requireUserId()
+            check(uid == userId) { "Cross-user profile read blocked." }
+            val snapshot = db.collection("users").document(uid).get().await()
+            val profile = snapshot.toObject(
+                UserProfile::class.java,
+                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
+            )
+            Result.success(profile)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.GET, docPath)
+            Result.failure(e)
+        }
+    }
+
     override suspend fun ensureUserProfile(
         userId: String,
         displayName: String,
@@ -109,6 +133,8 @@ class ChatRepository(
                     "themeMode" to defaultTheme.id,
                     "saveHistoryEnabled" to saveHistoryEnabled,
                     "voiceAutoReadEnabled" to voiceAutoReadEnabled,
+                    "subscriptionTier" to PlanTier.FREE.code,
+                    "subscriptionStatus" to "inactive",
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp(),
                 )
@@ -148,6 +174,246 @@ class ChatRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    override fun observeDailyUsage(userId: String, dateKey: String): Flow<DailyUsage> = flow {
+        val uid = requireUserId()
+        check(uid == userId) { "Signed-in user mismatch." }
+        val path = "users/$uid/usage/$dateKey"
+        emitAll(
+            db.collection("users").document(uid)
+                .collection("usage").document(dateKey)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObject(
+                        DailyUsage::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
+                    ) ?: DailyUsage(id = dateKey, userId = uid, dateKey = dateKey)
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val exceptionToLog = firestoreError ?: (error as? Exception)
+                    if (exceptionToLog != null && auth.currentUser?.uid == uid) {
+                        handleFirestoreError(exceptionToLog, OperationType.GET, path)
+                    }
+                    throw error
+                }
+        )
+    }
+
+    override suspend fun consumeDailyQuota(
+        userId: String,
+        dateKey: String,
+        limits: PlanLimits,
+        chatDelta: Int,
+        imageDelta: Int,
+        pdfDelta: Int,
+        imageGenDelta: Int,
+    ): Result<DailyUsage> {
+        val docPath = "users/$userId/usage/$dateKey"
+        return try {
+            val uid = requireUserId()
+            check(uid == userId) { "Cross-user usage write blocked." }
+            val usageRef = db.collection("users").document(uid).collection("usage").document(dateKey)
+            val updated = db.runTransaction { txn ->
+                val snap = txn.get(usageRef)
+                val currentChat = (snap.getLong("chatCount") ?: 0L)
+                val currentImg = (snap.getLong("imageUploadCount") ?: 0L)
+                val currentPdf = (snap.getLong("pdfAnalysisCount") ?: 0L)
+                val currentImgGen = (snap.getLong("imageGenCount") ?: 0L)
+                val currentTokens = (snap.getLong("tokensEstimate") ?: 0L)
+
+                val nextChat = currentChat + chatDelta
+                val nextImg = currentImg + imageDelta
+                val nextPdf = currentPdf + pdfDelta
+                val nextImgGen = currentImgGen + imageGenDelta
+
+                if (nextChat > limits.maxDailyChats) {
+                    throw QuotaLimitExceededException("chat", limits.maxDailyChats, limits.tier)
+                }
+                if (nextImg > limits.maxDailyImageUploads) {
+                    throw QuotaLimitExceededException("image", limits.maxDailyImageUploads, limits.tier)
+                }
+                if (nextPdf > limits.maxDailyPdfAnalyses) {
+                    throw QuotaLimitExceededException("pdf", limits.maxDailyPdfAnalyses, limits.tier)
+                }
+                if (nextImgGen > limits.maxDailyImageGenerations) {
+                    throw QuotaLimitExceededException("image_gen", limits.maxDailyImageGenerations, limits.tier)
+                }
+
+                val payload = mapOf(
+                    "userId" to uid,
+                    "dateKey" to dateKey,
+                    "chatCount" to nextChat,
+                    "imageUploadCount" to nextImg,
+                    "pdfAnalysisCount" to nextPdf,
+                    "imageGenCount" to nextImgGen,
+                    "tokensEstimate" to currentTokens,
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+                if (snap.exists()) {
+                    txn.update(usageRef, payload)
+                } else {
+                    txn.set(usageRef, payload)
+                }
+
+                DailyUsage(
+                    id = dateKey,
+                    userId = uid,
+                    dateKey = dateKey,
+                    chatCount = nextChat,
+                    imageUploadCount = nextImg,
+                    pdfAnalysisCount = nextPdf,
+                    imageGenCount = nextImgGen,
+                    tokensEstimate = currentTokens,
+                )
+            }.await()
+            Result.success(updated)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: QuotaLimitExceededException) {
+            Result.failure(e)
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun recordTokenEstimate(
+        userId: String,
+        dateKey: String,
+        tokensDelta: Int,
+    ): Result<Unit> {
+        if (tokensDelta <= 0) return Result.success(Unit)
+        val docPath = "users/$userId/usage/$dateKey"
+        return try {
+            val uid = requireUserId()
+            check(uid == userId)
+            val usageRef = db.collection("users").document(uid).collection("usage").document(dateKey)
+            val safeDelta = tokensDelta.coerceIn(1, 50_000).toLong()
+            db.runTransaction { txn ->
+                val snap = txn.get(usageRef)
+                if (!snap.exists()) return@runTransaction
+                val currentTokens = snap.getLong("tokensEstimate") ?: 0L
+                val nextTokens = (currentTokens + safeDelta).coerceAtMost(5_000_000L)
+                txn.update(
+                    usageRef,
+                    mapOf(
+                        "tokensEstimate" to nextTokens,
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    )
+                )
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    override fun observeMemories(userId: String): Flow<List<AiMemoryItem>> = flow {
+        val uid = requireUserId()
+        check(uid == userId) { "Signed-in user mismatch." }
+        val path = "users/$uid/memories"
+        emitAll(
+            db.collection("users").document(uid).collection("memories")
+                .orderBy("updatedAt", Query.Direction.DESCENDING)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        AiMemoryItem::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
+                    )
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val exceptionToLog = firestoreError ?: (error as? Exception)
+                    if (exceptionToLog != null && auth.currentUser?.uid == uid) {
+                        handleFirestoreError(exceptionToLog, OperationType.LIST, path)
+                    }
+                    throw error
+                }
+        )
+    }
+
+    override suspend fun addMemory(
+        userId: String,
+        content: String,
+        category: MemoryCategory,
+    ): Result<Unit> {
+        var docPath = "users/$userId/memories"
+        return try {
+            val uid = requireUserId()
+            check(uid == userId)
+            val clean = content.trim().take(240)
+            require(clean.isNotEmpty()) { "Memory note cannot be empty." }
+            val ref = db.collection("users").document(uid).collection("memories").document()
+            docPath = ref.path
+            ref.set(
+                mapOf(
+                    "userId" to uid,
+                    "content" to clean,
+                    "category" to category.code,
+                    "enabled" to true,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun toggleMemory(
+        userId: String,
+        memoryId: String,
+        enabled: Boolean,
+    ): Result<Unit> {
+        val docPath = "users/$userId/memories/$memoryId"
+        return try {
+            val uid = requireUserId()
+            check(uid == userId)
+            db.collection("users").document(uid).collection("memories").document(memoryId)
+                .update(
+                    mapOf(
+                        "enabled" to enabled,
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    )
+                ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun deleteMemory(userId: String, memoryId: String): Result<Unit> {
+        val docPath = "users/$userId/memories/$memoryId"
+        return try {
+            val uid = requireUserId()
+            check(uid == userId)
+            db.collection("users").document(uid).collection("memories").document(memoryId)
+                .delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
             Result.failure(e)
         }
     }
@@ -424,6 +690,9 @@ class ChatRepository(
 
     override suspend fun decodeScaledBitmap(uri: Uri, maxDimension: Int): Bitmap? =
         decodeScaledBitmapFromUri(appContext, uri, maxDimension)
+
+    override suspend fun readDocumentBytes(uri: Uri, maxBytes: Int): Pair<String, ByteArray>? =
+        readDocumentBytesFromUri(appContext, uri, maxBytes)
 
     private suspend fun saveLocalThumbnail(messageId: String, bitmap: Bitmap) {
         saveCompressedThumbnail(thumbnailDir, messageId, bitmap)

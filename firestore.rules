@@ -97,12 +97,61 @@ service cloud.firestore {
              data.createdAt <= request.time;
     }
 
+    function isValidDateKey(dateKey) {
+      return dateKey is string && dateKey.matches('^\\d{4}-\\d{2}-\\d{2}$');
+    }
+
+    function isValidMemoryCategory(category) {
+      return category is string && category in ['preference', 'language', 'study', 'work', 'general'];
+    }
+
+    function isVerifiedPremium(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId)) &&
+             get(/databases/$(database)/documents/users/$(userId)).data.get('subscriptionTier', 'free') == 'premium' &&
+             get(/databases/$(database)/documents/users/$(userId)).data.get('subscriptionStatus', 'inactive') in ['active', 'canceled'] &&
+             ('subscriptionExpiresAt' in get(/databases/$(database)/documents/users/$(userId)).data) &&
+             get(/databases/$(database)/documents/users/$(userId)).data.subscriptionExpiresAt > request.time;
+    }
+
+    function isValidUsageCounts(data, userId) {
+      let maxChats = isVerifiedPremium(userId) ? 300 : 30;
+      let maxImages = isVerifiedPremium(userId) ? 40 : 4;
+      let maxPdfs = isVerifiedPremium(userId) ? 30 : 2;
+      let maxImgGen = isVerifiedPremium(userId) ? 20 : 0;
+      return data.userId is string &&
+             data.userId == userId &&
+             isValidDateKey(data.dateKey) &&
+             data.chatCount is int && data.chatCount >= 0 && data.chatCount <= maxChats &&
+             data.imageUploadCount is int && data.imageUploadCount >= 0 && data.imageUploadCount <= maxImages &&
+             data.pdfAnalysisCount is int && data.pdfAnalysisCount >= 0 && data.pdfAnalysisCount <= maxPdfs &&
+             data.imageGenCount is int && data.imageGenCount >= 0 && data.imageGenCount <= maxImgGen &&
+             data.tokensEstimate is int && data.tokensEstimate >= 0 && data.tokensEstimate <= 5000000 &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    function isValidMemory(data, userId) {
+      return data.userId is string &&
+             data.userId == userId &&
+             data.content is string &&
+             data.content.size() >= 1 &&
+             data.content.size() <= 240 &&
+             isValidMemoryCategory(data.category) &&
+             data.enabled is bool &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
     // --- COLLECTION RULES ---
 
     match /users/{userId} {
       allow get: if isOwner(userId) && isValidId(userId);
       allow list: if false;
 
+      // Clients may initialize their own profile ONLY as free/inactive;
+      // subscriptionTier/Status/ExpiresAt can ONLY be upgraded by a trusted backend Admin SDK.
       allow create: if isOwner(userId) &&
                        isValidId(userId) &&
                        incoming().keys().hasAll([
@@ -114,10 +163,14 @@ service cloud.firestore {
                          'userId', 'displayName', 'email',
                          'preferredLanguage', 'themeMode',
                          'saveHistoryEnabled', 'voiceAutoReadEnabled',
+                         'subscriptionTier', 'subscriptionStatus',
                          'createdAt', 'updatedAt'
                        ]) &&
+                       incoming().get('subscriptionTier', 'free') == 'free' &&
+                       incoming().get('subscriptionStatus', 'inactive') == 'inactive' &&
                        isValidUserProfile(incoming(), userId);
 
+      // Subscription fields are strictly excluded from client-writable keys.
       allow update: if isOwner(userId) &&
                        isValidId(userId) &&
                        isValidUserProfile(incoming(), userId) &&
@@ -130,6 +183,82 @@ service cloud.firestore {
                        ]);
 
       allow delete: if isOwner(userId) && isValidId(userId);
+
+      match /usage/{dateKey} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidDateKey(dateKey);
+        allow list: if isOwner(userId) && isValidId(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(userId) &&
+                         isValidDateKey(dateKey) &&
+                         incoming().dateKey == dateKey &&
+                         incoming().keys().hasAll([
+                           'userId', 'dateKey', 'chatCount', 'imageUploadCount',
+                           'pdfAnalysisCount', 'imageGenCount', 'tokensEstimate', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'dateKey', 'chatCount', 'imageUploadCount',
+                           'pdfAnalysisCount', 'imageGenCount', 'tokensEstimate', 'updatedAt'
+                         ]) &&
+                         incoming().chatCount <= 1 &&
+                         incoming().imageUploadCount <= 1 &&
+                         incoming().pdfAnalysisCount <= 1 &&
+                         incoming().imageGenCount <= 1 &&
+                         isValidUsageCounts(incoming(), userId);
+
+        // Monotonic counters: clients can only increment by <= 1 per call and never decrement or exceed plan cap.
+        allow update: if isOwner(userId) &&
+                         isValidId(userId) &&
+                         isValidDateKey(dateKey) &&
+                         incoming().userId == existing().userId &&
+                         incoming().dateKey == existing().dateKey &&
+                         incoming().keys().hasOnly([
+                           'userId', 'dateKey', 'chatCount', 'imageUploadCount',
+                           'pdfAnalysisCount', 'imageGenCount', 'tokensEstimate', 'updatedAt'
+                         ]) &&
+                         incoming().chatCount >= existing().chatCount &&
+                         incoming().chatCount <= existing().chatCount + 1 &&
+                         incoming().imageUploadCount >= existing().imageUploadCount &&
+                         incoming().imageUploadCount <= existing().imageUploadCount + 1 &&
+                         incoming().pdfAnalysisCount >= existing().pdfAnalysisCount &&
+                         incoming().pdfAnalysisCount <= existing().pdfAnalysisCount + 1 &&
+                         incoming().imageGenCount >= existing().imageGenCount &&
+                         incoming().imageGenCount <= existing().imageGenCount + 1 &&
+                         incoming().tokensEstimate >= existing().tokensEstimate &&
+                         incoming().tokensEstimate <= existing().tokensEstimate + 50000 &&
+                         isValidUsageCounts(incoming(), userId);
+
+        // Prevent deleting daily usage records to reset quotas.
+        allow delete: if false;
+      }
+
+      match /memories/{memoryId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(memoryId);
+        allow list: if isOwner(userId) && isValidId(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(userId) &&
+                         isValidId(memoryId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'content', 'category', 'enabled', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'content', 'category', 'enabled', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidMemory(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(userId) &&
+                         isValidId(memoryId) &&
+                         isValidMemory(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'content', 'category', 'enabled', 'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(memoryId);
+      }
 
       match /conversations/{conversationId} {
         allow get: if isOwner(userId) && isValidId(conversationId);

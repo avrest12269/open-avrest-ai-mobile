@@ -317,3 +317,140 @@ test("Owner can manage conversations and messages; orphans, @DocumentId id key, 
   await assertSucceeds(convRef.collection("messages").doc("msg_1").delete());
   await assertSucceeds(convRef.delete());
 });
+
+test("Clients cannot self-activate Premium; Free 4-image daily limit and Smart AI Memory are enforced", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const now = new Date(Date.now() - 2000);
+  const dateKey = "2026-12-29";
+
+  // Creating profile with subscriptionTier: "premium" must fail
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      preferredLanguage: "en",
+      themeMode: "oled_black",
+      saveHistoryEnabled: true,
+      voiceAutoReadEnabled: false,
+      subscriptionTier: "premium",
+      subscriptionStatus: "active",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Creating free profile succeeds
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      preferredLanguage: "en",
+      themeMode: "oled_black",
+      saveHistoryEnabled: true,
+      voiceAutoReadEnabled: false,
+      subscriptionTier: "free",
+      subscriptionStatus: "inactive",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Client trying to upgrade own profile to premium must fail
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      subscriptionTier: "premium",
+      subscriptionStatus: "active",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Daily usage: images 1..4 succeed for Free user
+  const usageRef = aliceDb.collection("users").doc(ALICE_UID).collection("usage").doc(dateKey);
+  await assertSucceeds(
+    usageRef.set({
+      userId: ALICE_UID,
+      dateKey,
+      chatCount: 1,
+      imageUploadCount: 1,
+      pdfAnalysisCount: 0,
+      imageGenCount: 0,
+      tokensEstimate: 250,
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  for (const nextCount of [2, 3, 4]) {
+    await assertSucceeds(
+      usageRef.update({
+        imageUploadCount: nextCount,
+        updatedAt: new Date(Date.now() - 500),
+      })
+    );
+  }
+
+  // 5th image upload on Free plan must fail
+  await assertFails(
+    usageRef.update({
+      imageUploadCount: 5,
+      updatedAt: new Date(Date.now() - 400),
+    })
+  );
+
+  // Free user cannot generate AI images
+  await assertFails(
+    usageRef.update({
+      imageGenCount: 1,
+      updatedAt: new Date(Date.now() - 400),
+    })
+  );
+
+  // Decrementing or deleting usage must fail
+  await assertFails(
+    usageRef.update({
+      imageUploadCount: 0,
+      updatedAt: new Date(Date.now() - 400),
+    })
+  );
+  await assertFails(usageRef.delete());
+
+  // Cross-user usage read fails
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("usage").doc(dateKey).get());
+
+  // Smart AI Memory owner CRUD succeeds; cross-user fails
+  const memRef = aliceDb.collection("users").doc(ALICE_UID).collection("memories").doc("mem_1");
+  await assertSucceeds(
+    memRef.set({
+      userId: ALICE_UID,
+      content: "I prefer Kotlin explanations in Kurdish Sorani.",
+      category: "language",
+      enabled: true,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    memRef.update({
+      enabled: false,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("memories").doc("mem_1").get());
+  await assertSucceeds(memRef.delete());
+
+  // Admin-seeded verified Premium user may upload 5th image
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("users").doc(ALICE_UID).update({
+      subscriptionTier: "premium",
+      subscriptionStatus: "active",
+      subscriptionExpiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
+      subscriptionAutoRenew: true,
+    });
+  });
+
+  await assertSucceeds(
+    usageRef.update({
+      imageUploadCount: 5,
+      imageGenCount: 1,
+      updatedAt: new Date(Date.now() - 300),
+    })
+  );
+});

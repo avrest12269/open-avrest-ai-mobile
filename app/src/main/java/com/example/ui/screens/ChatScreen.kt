@@ -40,6 +40,8 @@ import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.rounded.WorkspacePremium
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -57,6 +59,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -81,11 +84,18 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.data.ai.DocumentAttachment
+import com.example.data.model.AiToolMode
+import com.example.data.model.AppLanguage
+import com.example.data.model.DailyUsage
+import com.example.data.model.PlanLimits
+import com.example.data.model.PlanTier
 import com.example.localization.AppStrings
 import com.example.localization.LocalizedStrings
 import com.example.ui.components.AssistantChatBubble
 import com.example.ui.components.AvrestEmblemLogo
 import com.example.ui.components.ChatSidebarContent
+import com.example.ui.components.GeneratingImageBubble
 import com.example.ui.components.ModernMessageInputBar
 import com.example.ui.components.StreamingAssistantBubble
 import com.example.ui.components.UserChatBubble
@@ -103,6 +113,8 @@ fun ChatScreen(
     isSigningIn: Boolean = false,
     onGoogleSignIn: () -> Unit = {},
     onOpenSettings: () -> Unit,
+    onOpenPremium: () -> Unit = {},
+    onOpenMemory: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -113,14 +125,22 @@ fun ChatScreen(
     val activeConversationId by viewModel.activeConversationId.collectAsStateWithLifecycle()
     val messages by viewModel.messagesState.collectAsStateWithLifecycle()
     val isGenerating by viewModel.isGenerating.collectAsStateWithLifecycle()
+    val isGeneratingImage by viewModel.isGeneratingImage.collectAsStateWithLifecycle()
     val streamingReply by viewModel.streamingReply.collectAsStateWithLifecycle()
     val chatError by viewModel.chatError.collectAsStateWithLifecycle()
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
     val pendingAttachment by viewModel.pendingAttachment.collectAsStateWithLifecycle()
+    val pendingDocument by viewModel.pendingDocument.collectAsStateWithLifecycle()
+    val activeToolMode by viewModel.activeToolMode.collectAsStateWithLifecycle()
+    val translateTargetLanguage by viewModel.translateTargetLanguage.collectAsStateWithLifecycle()
     val composerText by viewModel.composerText.collectAsStateWithLifecycle()
     val speakingMessageId by viewModel.speakingMessageId.collectAsStateWithLifecycle()
     val voiceListenState by viewModel.voiceListenState.collectAsStateWithLifecycle()
     val statusMessage by viewModel.statusMessage.collectAsStateWithLifecycle()
+    val planTier by viewModel.planTier.collectAsStateWithLifecycle()
+    val planLimits by viewModel.planLimits.collectAsStateWithLifecycle()
+    val dailyUsage by viewModel.dailyUsage.collectAsStateWithLifecycle()
+    val upgradePrompt by viewModel.upgradePrompt.collectAsStateWithLifecycle()
 
     val strings = remember(settings.appLanguage) { AppStrings.forLanguage(settings.appLanguage) }
     val snackbarHostState = remember { SnackbarHostState() }
@@ -129,6 +149,16 @@ fun ChatScreen(
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia(),
         onResult = { uri -> uri?.let { viewModel.attachImage(it) } },
+    )
+
+    val documentPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+        onResult = { uri ->
+            uri?.let {
+                val mime = context.contentResolver.getType(it)
+                viewModel.attachDocument(it, mime)
+            }
+        },
     )
 
     val audioPermissionLauncher = rememberLauncherForActivityResult(
@@ -180,6 +210,15 @@ fun ChatScreen(
                 scope.launch { drawerState.close() }
                 onOpenSettings()
             },
+            onOpenPremium = {
+                scope.launch { drawerState.close() }
+                onOpenPremium()
+            },
+            onOpenMemory = {
+                scope.launch { drawerState.close() }
+                onOpenMemory()
+            },
+            planTier = planTier,
             userDisplayName = viewModel.userDisplayName,
             userEmail = viewModel.userEmail,
             isGuestSession = viewModel.isGuestSession,
@@ -201,9 +240,14 @@ fun ChatScreen(
                 onOpenDrawer = { scope.launch { drawerState.open() } },
                 onNewChat = viewModel::startNewChat,
                 onOpenSettings = onOpenSettings,
+                onOpenPremium = onOpenPremium,
+                planTier = planTier,
+                planLimits = planLimits,
+                dailyUsage = dailyUsage,
                 saveHistoryEnabled = settings.saveHistoryEnabled,
                 messages = messages,
                 isGenerating = isGenerating,
+                isGeneratingImage = isGeneratingImage,
                 streamingReply = streamingReply,
                 chatError = chatError,
                 onRetryError = viewModel::retryLastError,
@@ -220,6 +264,16 @@ fun ChatScreen(
                         PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                     )
                 },
+                pendingDocument = pendingDocument,
+                onRemoveDocument = viewModel::clearPendingDocument,
+                onPickPdf = {
+                    documentPickerLauncher.launch(arrayOf("application/pdf", "text/plain"))
+                },
+                activeToolMode = activeToolMode,
+                onSelectToolMode = viewModel::selectToolMode,
+                isImageGenLocked = planLimits.maxDailyImageGenerations <= 0,
+                translateTargetLanguage = translateTargetLanguage,
+                onSelectTranslateTarget = viewModel::selectTranslateTarget,
                 voiceListenState = voiceListenState,
                 onStartVoice = {
                     if (!viewModel.isSpeechAvailable()) {
@@ -277,6 +331,49 @@ fun ChatScreen(
             }
         }
     }
+
+    upgradePrompt?.let { prompt ->
+        val bodyText = when (prompt.quotaType) {
+            "image" -> strings.quotaImageLimitBody
+            "chat" -> strings.quotaChatLimitBody
+            "pdf" -> strings.quotaPdfLimitBody
+            "image_gen" -> strings.quotaImageGenLockedBody
+            "memory" -> strings.quotaMemoryLimitBody
+            else -> strings.quotaChatLimitBody
+        }
+        AlertDialog(
+            onDismissRequest = viewModel::dismissUpgradePrompt,
+            containerColor = palette.surfaceElevated,
+            icon = {
+                Icon(
+                    imageVector = Icons.Rounded.WorkspacePremium,
+                    contentDescription = null,
+                    tint = palette.cyanGlow,
+                )
+            },
+            title = { Text(strings.quotaLimitTitle, color = palette.textPrimary) },
+            text = { Text(bodyText, color = palette.textSecondary) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        viewModel.dismissUpgradePrompt()
+                        onOpenPremium()
+                    },
+                ) {
+                    Text(
+                        text = "${strings.upgradeToPremium} (${PlanLimits.PREMIUM_MONTHLY_PRICE_USD})",
+                        color = palette.cyanGlow,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = viewModel::dismissUpgradePrompt) {
+                    Text(strings.close, color = palette.textMuted)
+                }
+            },
+        )
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -286,9 +383,14 @@ private fun MainChatScaffold(
     onOpenDrawer: () -> Unit,
     onNewChat: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenPremium: () -> Unit,
+    planTier: PlanTier,
+    planLimits: PlanLimits,
+    dailyUsage: DailyUsage,
     saveHistoryEnabled: Boolean,
     messages: List<com.example.data.model.ChatMessage>,
     isGenerating: Boolean,
+    isGeneratingImage: Boolean,
     streamingReply: String?,
     chatError: String?,
     onRetryError: () -> Unit,
@@ -301,6 +403,14 @@ private fun MainChatScaffold(
     pendingAttachment: com.example.ui.viewmodel.PendingAttachment?,
     onRemoveAttachment: () -> Unit,
     onPickImage: () -> Unit,
+    pendingDocument: DocumentAttachment?,
+    onRemoveDocument: () -> Unit,
+    onPickPdf: () -> Unit,
+    activeToolMode: AiToolMode,
+    onSelectToolMode: (AiToolMode) -> Unit,
+    isImageGenLocked: Boolean,
+    translateTargetLanguage: AppLanguage,
+    onSelectTranslateTarget: (AppLanguage) -> Unit,
     voiceListenState: VoiceListenState,
     onStartVoice: () -> Unit,
     onStopVoice: () -> Unit,
@@ -361,13 +471,46 @@ private fun MainChatScaffold(
                     }
                 },
                 actions = {
+                    val imgLeft = (planLimits.maxDailyImageUploads - dailyUsage.imageUploadCount.toInt()).coerceAtLeast(0)
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = if (planTier == PlanTier.PREMIUM) palette.cyanGlow.copy(alpha = 0.16f) else palette.neonPurple.copy(alpha = 0.18f),
+                        border = BorderStroke(
+                            1.dp,
+                            if (planTier == PlanTier.PREMIUM) palette.cyanGlow.copy(alpha = 0.55f) else palette.neonPurple.copy(alpha = 0.55f),
+                        ),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(50))
+                            .clickable(onClick = onOpenPremium)
+                            .testTag("topbar_plan_pill"),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.WorkspacePremium,
+                                contentDescription = strings.planPremiumLabel,
+                                tint = if (planTier == PlanTier.PREMIUM) palette.cyanGlow else palette.neonPurple,
+                                modifier = Modifier.size(14.dp),
+                            )
+                            Text(
+                                text = if (planTier == PlanTier.PREMIUM) strings.planPremiumLabel else "${strings.planFreeLabel} • $imgLeft",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = palette.textPrimary,
+                                maxLines = 1,
+                            )
+                        }
+                    }
                     if (!saveHistoryEnabled) {
                         Icon(
                             imageVector = Icons.Rounded.VisibilityOff,
                             contentDescription = strings.privateSessionBadge,
                             tint = palette.neonPurple,
                             modifier = Modifier
-                                .padding(end = 4.dp)
+                                .padding(horizontal = 4.dp)
                                 .size(18.dp),
                         )
                     }
@@ -468,7 +611,11 @@ private fun MainChatScaffold(
                             }
                         }
 
-                        if (isGenerating && streamingReply != null) {
+                        if (isGeneratingImage) {
+                            item(key = "generating_image_bubble") {
+                                GeneratingImageBubble(strings = strings)
+                            }
+                        } else if (isGenerating && streamingReply != null) {
                             item(key = "streaming_bubble") {
                                 StreamingAssistantBubble(
                                     streamingText = streamingReply,
@@ -536,6 +683,14 @@ private fun MainChatScaffold(
                     pendingAttachment = pendingAttachment,
                     onRemoveAttachment = onRemoveAttachment,
                     onPickImage = onPickImage,
+                    pendingDocument = pendingDocument,
+                    onRemoveDocument = onRemoveDocument,
+                    onPickPdf = onPickPdf,
+                    activeToolMode = activeToolMode,
+                    onSelectToolMode = onSelectToolMode,
+                    isImageGenLocked = isImageGenLocked,
+                    translateTargetLanguage = translateTargetLanguage,
+                    onSelectTranslateTarget = onSelectTranslateTarget,
                     voiceListenState = voiceListenState,
                     onStartVoice = onStartVoice,
                     onStopVoice = onStopVoice,

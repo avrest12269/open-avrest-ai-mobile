@@ -4,14 +4,20 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.util.Log
 import com.example.BuildConfig
+import com.example.data.model.AiMemoryItem
+import com.example.data.model.AiToolMode
 import com.example.data.model.ChatLanguageMode
+import com.example.data.model.PlanLimits
+import com.example.data.model.PlanTier
 import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.Content
+import com.google.firebase.ai.type.ImagePart
 import com.google.firebase.ai.type.QuotaExceededException
 import com.google.firebase.ai.type.RequestTimeoutException
+import com.google.firebase.ai.type.ResponseModality
 import com.google.firebase.ai.type.ServerException
 import com.google.firebase.ai.type.ThinkingLevel
 import com.google.firebase.ai.type.UnknownException
@@ -21,18 +27,25 @@ import com.google.firebase.ai.type.thinkingConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeout
 import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
+import kotlin.random.Random
 
 private const val TAG = "GeminiAssistant"
-private const val PRIMARY_MODEL = "gemini-4-hydrogen"
-private const val FALLBACK_MODEL = "gemini-3.5-flash-lite"
+private const val PREMIUM_MODEL = "gemini-4-hydrogen"
+private const val FAST_MODEL = "gemini-3.5-flash-lite"
+private const val IMAGE_GEN_MODEL = "gemini-nano-banana-2.1"
 private const val PRIMARY_TIMEOUT_MS = 25_000L
 private const val FALLBACK_TIMEOUT_MS = 35_000L
+private const val IMAGE_GEN_TIMEOUT_MS = 60_000L
+private const val MAX_MEMORY_BLOCK_CHARS = 800
 
 private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
 private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
+private val RATE_LIMIT_REGEX = Regex("\\b429\\b|rate.?limit|quota|resource.?exhausted|too many requests", RegexOption.IGNORE_CASE)
 private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
     "unavailable",
     "overloaded",
@@ -45,11 +58,55 @@ private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
     "deadline exceeded",
 )
 
+data class DocumentAttachment(
+    val fileName: String,
+    val mimeType: String,
+    val bytes: ByteArray,
+)
+
 class GeminiAssistantService(
     private val appContext: Context? = null,
 ) {
+    private val modelCache = ConcurrentHashMap<String, GenerativeModel>()
 
-    private fun buildSystemInstruction(languageMode: ChatLanguageMode): Content {
+    private val imageGenModel: GenerativeModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = IMAGE_GEN_MODEL,
+            generationConfig = generationConfig {
+                responseModalities = listOf(ResponseModality.IMAGE)
+            },
+        )
+    }
+
+    @Volatile
+    private var preferUnaryOverStream: Boolean = false
+
+    private fun ensureFirebaseReady() {
+        val ctx = appContext
+        if (ctx != null && (!BuildConfig.HAS_GOOGLE_SERVICES || FirebaseApp.getApps(ctx).isEmpty())) {
+            throw IllegalStateException(
+                "Gemini AI backend is not configured in this build (google-services.json missing)."
+            )
+        }
+    }
+
+    private fun buildCompactMemoryBlock(memories: List<AiMemoryItem>): String {
+        val active = memories.filter { it.enabled && it.content.isNotBlank() }
+        if (active.isEmpty()) return ""
+        val builder = StringBuilder("\nUser Memory (respect these facts naturally when relevant):\n")
+        for (item in active) {
+            val line = "- ${item.content.trim().take(180)}\n"
+            if (builder.length + line.length > MAX_MEMORY_BLOCK_CHARS) break
+            builder.append(line)
+        }
+        return builder.toString()
+    }
+
+    private fun buildSystemInstruction(
+        languageMode: ChatLanguageMode,
+        toolMode: AiToolMode,
+        memories: List<AiMemoryItem>,
+    ): Content {
         val languageDirective = when (languageMode) {
             ChatLanguageMode.KURDISH_SORANI ->
                 "Always reply in fluent, natural Kurdish Sorani (کوردیی سۆرانی) using proper Arabic-based Sorani orthography (ئ، پ، چ، ژ، ڤ، گ، ڵ، ڕ، ۆ، ێ، هـ) unless the user explicitly asks for a translation or code."
@@ -85,6 +142,24 @@ class GeminiAssistantService(
                 "Detect the user's language automatically and respond in the exact same language and dialect: fluent Kurdish Sorani (کوردیی سۆرانی), Kurdish Badini (کوردی بادینی), Kurdish Hawrami (کوردی هەورامی), Kurdish Zazaki (کوردی زازاکی), or Kurdish Laki (کوردی لەکی) — always using proper Kurdish Arabic-based script (ئ، پ، چ، ژ، ڤ، گ، ڵ، ڕ، ۆ، ێ) while understanding both Kurdish and Latin input — eloquent Arabic (العربية), or English."
         }
 
+        val toolDirective = when (toolMode) {
+            AiToolMode.REASONING ->
+                "Mode: Advanced Reasoning & Problem Solving. Break complex problems into clear logical steps, verify assumptions and edge cases, and conclude with a concise verified answer."
+            AiToolMode.CODING ->
+                "Mode: AI Coding Assistant. Provide clean, idiomatic, production-ready code with brief explanations, edge-case handling, and fenced markdown code blocks with language tags."
+            AiToolMode.TRANSLATOR ->
+                "Mode: AI Translator. Translate accurately and naturally into the target language while preserving meaning, tone, and idioms. Show the clean translation clearly first, then brief notes only if helpful."
+            AiToolMode.STUDY ->
+                "Mode: Study Assistant. Teach clearly using structured summaries, simple analogies, key bullet takeaways, and 2–3 quick practice questions when appropriate."
+            AiToolMode.PDF ->
+                "Mode: PDF & Document Analyst. Ground your answer strictly in the attached document. Summarize key sections accurately, extract requested facts, and say clearly if something is not present in the document."
+            AiToolMode.IMAGE_GEN,
+            AiToolMode.GENERAL ->
+                "Mode: General Assistant. Give clear, concise, genuinely helpful answers."
+        }
+
+        val memoryBlock = buildCompactMemoryBlock(memories)
+
         return content {
             text(
                 """
@@ -94,70 +169,92 @@ class GeminiAssistantService(
                 Never claim that Google created Open Avrest AI. Google Gemini is only the underlying AI model provider, not the creator or owner of the Open Avrest AI application.
                 Multilingual mastery: You have native-level fluency in Kurdish Sorani (کوردیی سۆرانی), Kurdish Badini (کوردی بادینی), Kurdish Hawrami (کوردی هەورامی), Kurdish Zazaki (کوردی زازاکی), Kurdish Laki (کوردی لەکی), Arabic (العربية), and English.
                 $languageDirective
-                Context & Vision: Remember and build upon prior messages in the conversation, and carefully analyze any attached images with accurate observations.
+                $toolDirective$memoryBlock
+                Context & Vision: Remember and build upon prior messages in the conversation, and carefully analyze any attached images or documents with accurate observations.
                 Formatting: Use clean Markdown headings, concise bullet points, and fenced code blocks where helpful. Be accurate, honest when uncertain, and never fabricate facts.
                 """.trimIndent()
             )
         }
     }
 
-    private fun createModel(
+    private fun getOrCreateModel(
         modelName: String,
         level: ThinkingLevel,
+        maxOutputTokens: Int,
         languageMode: ChatLanguageMode,
-    ): GenerativeModel = Firebase.ai.generativeModel(
-        modelName = modelName,
-        generationConfig = generationConfig {
-            thinkingConfig = thinkingConfig {
-                thinkingLevel = level
-            }
-        },
-        systemInstruction = buildSystemInstruction(languageMode),
-    )
+        toolMode: AiToolMode,
+        memories: List<AiMemoryItem>,
+    ): GenerativeModel {
+        val memoryKey = memories
+            .filter { it.enabled && it.content.isNotBlank() }
+            .joinToString("|") { it.content }
+            .hashCode()
+        val cacheKey = "$modelName:$level:$maxOutputTokens:${languageMode.code}:${toolMode.code}:$memoryKey"
+        modelCache[cacheKey]?.let { return it }
 
-    private val autoPrimary by lazy { createModel(PRIMARY_MODEL, ThinkingLevel.LOW, ChatLanguageMode.AUTO) }
-    private val autoFallback by lazy { createModel(FALLBACK_MODEL, ThinkingLevel.MINIMAL, ChatLanguageMode.AUTO) }
+        if (modelCache.size >= 24) {
+            modelCache.clear()
+        }
 
-    private val soraniPrimary by lazy { createModel(PRIMARY_MODEL, ThinkingLevel.LOW, ChatLanguageMode.KURDISH_SORANI) }
-    private val soraniFallback by lazy { createModel(FALLBACK_MODEL, ThinkingLevel.MINIMAL, ChatLanguageMode.KURDISH_SORANI) }
-
-    private val kurmanjiPrimary by lazy { createModel(PRIMARY_MODEL, ThinkingLevel.LOW, ChatLanguageMode.KURDISH_KURMANJI) }
-    private val kurmanjiFallback by lazy { createModel(FALLBACK_MODEL, ThinkingLevel.MINIMAL, ChatLanguageMode.KURDISH_KURMANJI) }
-
-    private val hawramiPrimary by lazy { createModel(PRIMARY_MODEL, ThinkingLevel.LOW, ChatLanguageMode.KURDISH_HAWRAMI) }
-    private val hawramiFallback by lazy { createModel(FALLBACK_MODEL, ThinkingLevel.MINIMAL, ChatLanguageMode.KURDISH_HAWRAMI) }
-
-    private val zazakiPrimary by lazy { createModel(PRIMARY_MODEL, ThinkingLevel.LOW, ChatLanguageMode.KURDISH_ZAZAKI) }
-    private val zazakiFallback by lazy { createModel(FALLBACK_MODEL, ThinkingLevel.MINIMAL, ChatLanguageMode.KURDISH_ZAZAKI) }
-
-    private val lakiPrimary by lazy { createModel(PRIMARY_MODEL, ThinkingLevel.LOW, ChatLanguageMode.KURDISH_LAKI) }
-    private val lakiFallback by lazy { createModel(FALLBACK_MODEL, ThinkingLevel.MINIMAL, ChatLanguageMode.KURDISH_LAKI) }
-
-    private val arabicPrimary by lazy { createModel(PRIMARY_MODEL, ThinkingLevel.LOW, ChatLanguageMode.ARABIC) }
-    private val arabicFallback by lazy { createModel(FALLBACK_MODEL, ThinkingLevel.MINIMAL, ChatLanguageMode.ARABIC) }
-
-    private val englishPrimary by lazy { createModel(PRIMARY_MODEL, ThinkingLevel.LOW, ChatLanguageMode.ENGLISH) }
-    private val englishFallback by lazy { createModel(FALLBACK_MODEL, ThinkingLevel.MINIMAL, ChatLanguageMode.ENGLISH) }
-
-    private fun modelPairFor(mode: ChatLanguageMode): Pair<GenerativeModel, GenerativeModel> = when (mode) {
-        ChatLanguageMode.AUTO -> autoPrimary to autoFallback
-        ChatLanguageMode.KURDISH_SORANI -> soraniPrimary to soraniFallback
-        ChatLanguageMode.KURDISH_KURMANJI -> kurmanjiPrimary to kurmanjiFallback
-        ChatLanguageMode.KURDISH_HAWRAMI -> hawramiPrimary to hawramiFallback
-        ChatLanguageMode.KURDISH_ZAZAKI -> zazakiPrimary to zazakiFallback
-        ChatLanguageMode.KURDISH_LAKI -> lakiPrimary to lakiFallback
-        ChatLanguageMode.ARABIC -> arabicPrimary to arabicFallback
-        ChatLanguageMode.ENGLISH -> englishPrimary to englishFallback
+        return Firebase.ai.generativeModel(
+            modelName = modelName,
+            generationConfig = generationConfig {
+                this.maxOutputTokens = maxOutputTokens
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = level
+                }
+            },
+            systemInstruction = buildSystemInstruction(languageMode, toolMode, memories),
+        ).also { created ->
+            modelCache[cacheKey] = created
+        }
     }
 
-    @Volatile
-    private var preferUnaryOverStream: Boolean = false
+    private fun resolveModels(
+        planTier: PlanTier,
+        languageMode: ChatLanguageMode,
+        toolMode: AiToolMode,
+        memories: List<AiMemoryItem>,
+    ): Pair<GenerativeModel, GenerativeModel> {
+        val limits = PlanLimits.forTier(planTier)
+        val fastModel = getOrCreateModel(
+            modelName = FAST_MODEL,
+            level = ThinkingLevel.MINIMAL,
+            maxOutputTokens = limits.maxOutputTokens,
+            languageMode = languageMode,
+            toolMode = toolMode,
+            memories = memories,
+        )
+
+        if (planTier == PlanTier.FREE) {
+            // Free tier routes everyday AI chats to Gemini Flash-Lite for speed and low API cost.
+            return fastModel to fastModel
+        }
+
+        val premiumThinking = if (toolMode == AiToolMode.REASONING) ThinkingLevel.MEDIUM else ThinkingLevel.LOW
+        val primaryModel = getOrCreateModel(
+            modelName = PREMIUM_MODEL,
+            level = premiumThinking,
+            maxOutputTokens = limits.maxOutputTokens,
+            languageMode = languageMode,
+            toolMode = toolMode,
+            memories = memories,
+        )
+        return primaryModel to fastModel
+    }
 
     private fun isNonTransientCause(t: Throwable): Boolean {
         val msg = t.message.orEmpty().lowercase()
         return "app check" in msg ||
             "attestation" in msg ||
             NON_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(msg)
+    }
+
+    private fun isRateLimitFailure(e: Exception): Boolean {
+        val causeChain = generateSequence<Throwable>(e) { it.cause }.toList()
+        if (causeChain.any(::isNonTransientCause)) return false
+        return e is QuotaExceededException ||
+            causeChain.any { RATE_LIMIT_REGEX.containsMatchIn(it.message.orEmpty()) }
     }
 
     private fun isStreamingFramingFailure(e: Exception): Boolean {
@@ -186,7 +283,6 @@ class GeminiAssistantService(
                 TRANSIENT_SERVER_ERROR_PHRASES.any { phrase -> phrase in message }
         }
         if (e is UnknownException) {
-            // UnknownException wraps IO/stream/JSON/transient SDK failures when not caused by 400/401/403/AppCheck.
             return causeChain.any { it is IOException } ||
                 causeChain.none(::isNonTransientCause)
         }
@@ -198,6 +294,9 @@ class GeminiAssistantService(
         val ioCause = causeChain.filterIsInstance<IOException>().firstOrNull()
         if (ioCause != null) {
             return "Network connection issue (${ioCause.localizedMessage ?: "offline"}). Please check your internet connection and retry."
+        }
+        if (isRateLimitFailure(e)) {
+            return "Too many requests right now (rate limit 429). Please wait a moment and try again."
         }
         val rootCause = causeChain.lastOrNull()
         val rootMsg = rootCause?.localizedMessage?.takeIf { it.isNotBlank() }
@@ -265,16 +364,18 @@ class GeminiAssistantService(
         }
     }
 
-    private suspend fun <T> runWithFallback(
+    private suspend fun <T> runWithRetryAndFallback(
         primary: GenerativeModel,
         fallback: GenerativeModel,
         onBeforeFallback: () -> Unit,
         block: suspend (GenerativeModel) -> T,
     ): T {
+        val sameModel = primary === fallback
         try {
             return withTimeout(PRIMARY_TIMEOUT_MS) { block(primary) }
         } catch (e: TimeoutCancellationException) {
             currentCoroutineContext().ensureActive()
+            if (sameModel) throw e
             Log.w(TAG, "Primary model timed out after ${PRIMARY_TIMEOUT_MS}ms; falling back", e)
         } catch (e: CancellationException) {
             throw e
@@ -282,7 +383,19 @@ class GeminiAssistantService(
             if (!isTransientAiFailure(e)) {
                 throw e
             }
-            Log.w(TAG, "Primary model hit transient error (${e.cause?.javaClass?.simpleName ?: e.javaClass.simpleName}); falling back", e)
+            if (isRateLimitFailure(e)) {
+                val backoffMs = 1100L + Random.nextLong(500L)
+                Log.w(TAG, "Rate limit (429) hit; backing off ${backoffMs}ms before retry/fallback", e)
+                onBeforeFallback()
+                delay(backoffMs)
+                if (sameModel) {
+                    return withTimeout(FALLBACK_TIMEOUT_MS) { block(primary) }
+                }
+            } else if (sameModel) {
+                throw e
+            } else {
+                Log.w(TAG, "Primary model hit transient error; falling back", e)
+            }
         }
         onBeforeFallback()
         return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallback) }
@@ -292,28 +405,43 @@ class GeminiAssistantService(
         history: List<Content>,
         userPrompt: String,
         attachedBitmap: Bitmap?,
+        attachedDocument: DocumentAttachment? = null,
         languageMode: ChatLanguageMode,
+        planTier: PlanTier = PlanTier.FREE,
+        toolMode: AiToolMode = AiToolMode.GENERAL,
+        memories: List<AiMemoryItem> = emptyList(),
+        translateTargetLabel: String? = null,
         onAccumulatedText: (String) -> Unit,
     ): String {
-        val ctx = appContext
-        if (ctx != null && (!BuildConfig.HAS_GOOGLE_SERVICES || FirebaseApp.getApps(ctx).isEmpty())) {
-            throw IllegalStateException(
-                "Gemini AI backend is not configured in this build (google-services.json missing)."
-            )
-        }
-        val (primary, fallback) = modelPairFor(languageMode)
+        ensureFirebaseReady()
+        val (primary, fallback) = resolveModels(
+            planTier = planTier,
+            languageMode = languageMode,
+            toolMode = toolMode,
+            memories = memories,
+        )
+
         val userTurnContent = content("user") {
             if (attachedBitmap != null) {
                 image(attachedBitmap)
             }
-            val effectivePrompt = userPrompt.ifBlank {
-                "Analyze this image in detail and explain what you see."
+            if (attachedDocument != null) {
+                inlineData(attachedDocument.bytes, attachedDocument.mimeType)
+            }
+            val effectivePrompt = when {
+                toolMode == AiToolMode.TRANSLATOR && !translateTargetLabel.isNullOrBlank() ->
+                    "Translate the following into $translateTargetLabel:\n\n$userPrompt"
+                userPrompt.isNotBlank() -> userPrompt
+                attachedDocument != null ->
+                    "Summarize and analyze this document (${attachedDocument.fileName}) clearly with key points."
+                else ->
+                    "Analyze this image in detail and explain what you see."
             }
             text(effectivePrompt)
         }
 
         val fullReply = try {
-            runWithFallback(
+            runWithRetryAndFallback(
                 primary = primary,
                 fallback = fallback,
                 onBeforeFallback = { onAccumulatedText("") },
@@ -333,8 +461,35 @@ class GeminiAssistantService(
         }
 
         if (BuildConfig.DEBUG) {
-            Log.d(TAG, "Received chat reply (${fullReply.length} chars)")
+            Log.d(TAG, "Received chat reply (${fullReply.length} chars, tier=${planTier.code}, tool=${toolMode.code})")
         }
         return fullReply
+    }
+
+    /**
+     * Generates an image with Gemini Nano Banana 2.1 via Firebase AI Logic.
+     * Surfaces real backend errors (e.g. if Blaze billing or quota is unavailable) — never mocks.
+     */
+    suspend fun generateImage(prompt: String): Bitmap {
+        ensureFirebaseReady()
+        val cleanPrompt = prompt.trim()
+        require(cleanPrompt.isNotEmpty()) { "Please enter an image description." }
+        return try {
+            val response = withTimeout(IMAGE_GEN_TIMEOUT_MS) {
+                imageGenModel.generateContent(cleanPrompt)
+            }
+            val imagePart = response.candidates.firstOrNull()
+                ?.content?.parts?.filterIsInstance<ImagePart>()
+                ?.firstOrNull()
+            imagePart?.image
+                ?: throw IllegalStateException("No image was returned by the model. Please refine your prompt and try again.")
+        } catch (e: TimeoutCancellationException) {
+            throw IllegalStateException("Image generation timed out after 60 seconds. Please retry.", e)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Image generation failed", e)
+            throw IllegalStateException(describeAiError(e), e)
+        }
     }
 }

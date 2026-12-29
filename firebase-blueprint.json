@@ -35,6 +35,38 @@
           "type": "boolean",
           "description": "Whether assistant replies are automatically spoken aloud via TTS."
         },
+        "subscriptionTier": {
+          "type": "string",
+          "enum": ["free", "premium"],
+          "description": "Server-verified subscription tier (read-only to client)."
+        },
+        "subscriptionStatus": {
+          "type": "string",
+          "enum": ["inactive", "active", "canceled", "past_due", "expired"],
+          "description": "Server-verified subscription lifecycle status (read-only to client)."
+        },
+        "subscriptionProductId": {
+          "type": "string",
+          "description": "Google Play subscription product ID (open_avrest_premium_monthly)."
+        },
+        "subscriptionProvider": {
+          "type": "string",
+          "description": "Payment verification provider (e.g., google_play)."
+        },
+        "subscriptionExpiresAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-verified subscription expiry timestamp."
+        },
+        "subscriptionAutoRenew": {
+          "type": "boolean",
+          "description": "Whether the monthly subscription auto-renews."
+        },
+        "subscriptionUpdatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when subscription status was last verified."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",
@@ -55,6 +87,45 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "DailyUsage": {
+      "title": "DailyUsage",
+      "description": "Per-user monotonic daily quota counter enforced by Firestore rules.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "dateKey": { "type": "string", "description": "UTC date string YYYY-MM-DD." },
+        "chatCount": { "type": "integer" },
+        "imageUploadCount": { "type": "integer", "description": "Max 4/day on Free, 40/day on Premium." },
+        "pdfAnalysisCount": { "type": "integer", "description": "Max 2/day on Free, 30/day on Premium." },
+        "imageGenCount": { "type": "integer", "description": "Max 0/day on Free, 20/day on Premium." },
+        "tokensEstimate": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId",
+        "dateKey",
+        "chatCount",
+        "imageUploadCount",
+        "pdfAnalysisCount",
+        "imageGenCount",
+        "tokensEstimate",
+        "updatedAt"
+      ]
+    },
+    "AiMemoryItem": {
+      "title": "AiMemoryItem",
+      "description": "User-authored persistent Smart AI Memory note injected compactly into prompts.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "content": { "type": "string", "description": "Concise fact or preference (1-240 chars)." },
+        "category": { "type": "string", "enum": ["preference", "language", "study", "work", "general"] },
+        "enabled": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "content", "category", "enabled", "createdAt", "updatedAt"]
     },
     "Conversation": {
       "title": "Conversation",
@@ -132,11 +203,11 @@
         },
         "hasImage": {
           "type": "boolean",
-          "description": "True if this user turn included an attached image for vision analysis."
+          "description": "True if this turn included an attached or generated image."
         },
         "imageLabel": {
           "type": "string",
-          "description": "Optional short label or caption for the attached image."
+          "description": "Optional short label or caption for the attached/generated image."
         },
         "languageHint": {
           "type": "string",
@@ -163,7 +234,15 @@
   "firestore": {
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserProfile" },
-      "description": "Per-user profile and settings document."
+      "description": "Per-user profile, settings, and read-only server-verified subscription status."
+    },
+    "/users/{userId}/usage/{dateKey}": {
+      "schema": { "$ref": "#/entities/DailyUsage" },
+      "description": "Daily monotonic quota counters per UTC day."
+    },
+    "/users/{userId}/memories/{memoryId}": {
+      "schema": { "$ref": "#/entities/AiMemoryItem" },
+      "description": "User-managed Smart AI Memory items."
     },
     "/users/{userId}/conversations/{conversationId}": {
       "schema": { "$ref": "#/entities/Conversation" },

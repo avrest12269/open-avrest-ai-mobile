@@ -4,20 +4,28 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.provider.OpenableColumns
 import android.util.Log
 import com.example.data.local.GuestChatDao
 import com.example.data.local.GuestChatDatabase
 import com.example.data.local.GuestConversationEntity
 import com.example.data.local.GuestMessageEntity
+import com.example.data.model.AiMemoryItem
 import com.example.data.model.AppLanguage
 import com.example.data.model.ChatMessage
 import com.example.data.model.Conversation
+import com.example.data.model.DailyUsage
+import com.example.data.model.MemoryCategory
+import com.example.data.model.PlanLimits
+import com.example.data.model.PlanTier
 import com.example.data.model.UserProfile
+import com.example.data.preferences.UserPreferencesStore
 import com.example.ui.theme.AppThemeMode
 import com.google.firebase.Timestamp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
@@ -30,8 +38,15 @@ import java.util.UUID
 private const val TAG = "GuestChatRepository"
 const val GUEST_USER_ID = "guest_local_user"
 
+class QuotaLimitExceededException(
+    val quotaType: String,
+    val limit: Int,
+    val tier: PlanTier,
+) : IllegalStateException("Daily $quotaType limit reached ($limit/day on ${tier.code} plan).")
+
 class GuestChatRepository(
     private val appContext: Context,
+    private val preferencesStore: UserPreferencesStore = UserPreferencesStore(appContext),
     private val dao: GuestChatDao = GuestChatDatabase.getInstance(appContext).guestChatDao(),
 ) : ChatDataSource {
 
@@ -43,6 +58,8 @@ class GuestChatRepository(
         }
 
     override fun observeUserProfile(userId: String): Flow<UserProfile?> = flowOf(null)
+
+    override suspend fun refreshUserProfile(userId: String): Result<UserProfile?> = Result.success(null)
 
     override suspend fun ensureUserProfile(
         userId: String,
@@ -61,6 +78,123 @@ class GuestChatRepository(
         saveHistoryEnabled: Boolean,
         voiceAutoReadEnabled: Boolean,
     ): Result<Unit> = Result.success(Unit)
+
+    override fun observeDailyUsage(userId: String, dateKey: String): Flow<DailyUsage> =
+        preferencesStore.observeGuestDailyUsage(dateKey)
+
+    override suspend fun consumeDailyQuota(
+        userId: String,
+        dateKey: String,
+        limits: PlanLimits,
+        chatDelta: Int,
+        imageDelta: Int,
+        pdfDelta: Int,
+        imageGenDelta: Int,
+    ): Result<DailyUsage> {
+        return try {
+            val current = preferencesStore.observeGuestDailyUsage(dateKey).first()
+            val nextChat = current.chatCount + chatDelta
+            val nextImg = current.imageUploadCount + imageDelta
+            val nextPdf = current.pdfAnalysisCount + pdfDelta
+            val nextImgGen = current.imageGenCount + imageGenDelta
+
+            if (nextChat > limits.maxDailyChats) {
+                return Result.failure(QuotaLimitExceededException("chat", limits.maxDailyChats, limits.tier))
+            }
+            if (nextImg > limits.maxDailyImageUploads) {
+                return Result.failure(QuotaLimitExceededException("image", limits.maxDailyImageUploads, limits.tier))
+            }
+            if (nextPdf > limits.maxDailyPdfAnalyses) {
+                return Result.failure(QuotaLimitExceededException("pdf", limits.maxDailyPdfAnalyses, limits.tier))
+            }
+            if (nextImgGen > limits.maxDailyImageGenerations) {
+                return Result.failure(QuotaLimitExceededException("image_gen", limits.maxDailyImageGenerations, limits.tier))
+            }
+
+            preferencesStore.incrementGuestUsage(
+                dateKey = dateKey,
+                chatDelta = chatDelta,
+                imageDelta = imageDelta,
+                pdfDelta = pdfDelta,
+                imageGenDelta = imageGenDelta,
+            )
+            Result.success(
+                current.copy(
+                    chatCount = nextChat,
+                    imageUploadCount = nextImg,
+                    pdfAnalysisCount = nextPdf,
+                    imageGenCount = nextImgGen,
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun recordTokenEstimate(
+        userId: String,
+        dateKey: String,
+        tokensDelta: Int,
+    ): Result<Unit> {
+        return try {
+            if (tokensDelta > 0) {
+                preferencesStore.incrementGuestUsage(dateKey = dateKey, tokensDelta = tokensDelta)
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    override fun observeMemories(userId: String): Flow<List<AiMemoryItem>> =
+        preferencesStore.guestMemories
+
+    override suspend fun addMemory(
+        userId: String,
+        content: String,
+        category: MemoryCategory,
+    ): Result<Unit> {
+        return try {
+            val clean = content.trim().take(240)
+            require(clean.isNotEmpty()) { "Memory note cannot be empty." }
+            preferencesStore.addGuestMemory(clean, category)
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun toggleMemory(
+        userId: String,
+        memoryId: String,
+        enabled: Boolean,
+    ): Result<Unit> {
+        return try {
+            preferencesStore.toggleGuestMemory(memoryId, enabled)
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun deleteMemory(userId: String, memoryId: String): Result<Unit> {
+        return try {
+            preferencesStore.deleteGuestMemory(memoryId)
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
 
     override fun observeConversations(userId: String): Flow<List<Conversation>> =
         dao.observeConversations().map { entities ->
@@ -262,6 +396,9 @@ class GuestChatRepository(
     override suspend fun decodeScaledBitmap(uri: Uri, maxDimension: Int): Bitmap? =
         decodeScaledBitmapFromUri(appContext, uri, maxDimension)
 
+    override suspend fun readDocumentBytes(uri: Uri, maxBytes: Int): Pair<String, ByteArray>? =
+        readDocumentBytesFromUri(appContext, uri, maxBytes)
+
     private suspend fun saveLocalThumbnail(messageId: String, bitmap: Bitmap) {
         saveCompressedThumbnail(thumbnailDir, messageId, bitmap)
     }
@@ -344,3 +481,58 @@ internal suspend fun saveCompressedThumbnail(
         }
     }
 }
+
+internal suspend fun readDocumentBytesFromUri(
+    appContext: Context,
+    uri: Uri,
+    maxBytes: Int = 15 * 1024 * 1024,
+): Pair<String, ByteArray>? = withContext(Dispatchers.IO) {
+    try {
+        var displayName = "document.pdf"
+        var declaredSize = -1L
+        appContext.contentResolver.query(
+            uri,
+            arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
+            null,
+            null,
+            null,
+        )?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (nameIdx >= 0) {
+                    cursor.getString(nameIdx)?.takeIf { it.isNotBlank() }?.let { displayName = it }
+                }
+                val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) {
+                    declaredSize = cursor.getLong(sizeIdx)
+                }
+            }
+        }
+        if (declaredSize > maxBytes.toLong()) {
+            Log.w(TAG, "Document exceeds max size ($declaredSize > $maxBytes bytes)")
+            return@withContext null
+        }
+
+        appContext.contentResolver.openInputStream(uri)?.use { stream ->
+            val out = ByteArrayOutputStream()
+            val buffer = ByteArray(16 * 1024)
+            var total = 0
+            while (true) {
+                val read = stream.read(buffer)
+                if (read == -1) break
+                total += read
+                if (total > maxBytes) {
+                    Log.w(TAG, "Document stream exceeded max size ($maxBytes bytes)")
+                    return@withContext null
+                }
+                out.write(buffer, 0, read)
+            }
+            val bytes = out.toByteArray()
+            if (bytes.isEmpty()) null else displayName.take(120) to bytes
+        }
+    } catch (e: Exception) {
+        Log.e(TAG, "Failed to read selected document", e)
+        null
+    }
+}
+

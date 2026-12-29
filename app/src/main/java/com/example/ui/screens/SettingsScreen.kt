@@ -28,12 +28,15 @@ import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PersonOutline
+import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.WorkspacePremium
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -70,6 +73,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.model.AppLanguage
 import com.example.data.model.ChatLanguageMode
+import com.example.data.model.DailyUsage
+import com.example.data.model.PlanLimits
+import com.example.data.model.PlanTier
 import com.example.data.preferences.LocalAppSettings
 import com.example.localization.LocalizedStrings
 import com.example.ui.theme.AppThemeMode
@@ -98,6 +104,12 @@ fun SettingsScreen(
     onGoogleSignIn: () -> Unit = {},
     onExitGuestMode: () -> Unit = {},
     onSignOut: () -> Unit,
+    planTier: PlanTier = PlanTier.FREE,
+    planLimits: PlanLimits = PlanLimits.FREE,
+    dailyUsage: DailyUsage = DailyUsage(),
+    memoryCount: Int = 0,
+    onOpenPremium: () -> Unit = {},
+    onOpenMemory: () -> Unit = {},
     onBack: () -> Unit,
 ) {
     BackHandler(onBack = onBack)
@@ -247,6 +259,99 @@ fun SettingsScreen(
                                 }
                             }
                         }
+                    }
+                }
+
+                // Plan & Usage Card
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = palette.surfaceElevated,
+                    border = BorderStroke(1.dp, palette.accentGradient),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(20.dp))
+                        .clickable(onClick = onOpenPremium)
+                        .testTag("settings_plan_card"),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(CircleShape)
+                                .background(palette.accentGradient),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.WorkspacePremium,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(24.dp),
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(14.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (planTier == PlanTier.PREMIUM) strings.planPremiumLabel
+                                else "${strings.planFreeLabel} → ${strings.planPremiumLabel} (${PlanLimits.PREMIUM_MONTHLY_PRICE_USD})",
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                color = palette.textPrimary,
+                            )
+                            Text(
+                                text = "${strings.usageChatsLabel}: ${dailyUsage.chatCount}/${planLimits.maxDailyChats} • ${strings.usageImagesLabel}: ${dailyUsage.imageUploadCount}/${planLimits.maxDailyImageUploads}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = palette.cyanGlow,
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.Rounded.ChevronRight,
+                            contentDescription = null,
+                            tint = palette.textSecondary,
+                        )
+                    }
+                }
+
+                // Smart AI Memory Card
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = palette.surface,
+                    border = BorderStroke(1.dp, palette.borderSubtle),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(20.dp))
+                        .clickable(onClick = onOpenMemory)
+                        .testTag("settings_memory_card"),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Psychology,
+                            contentDescription = null,
+                            tint = palette.neonPurple,
+                            modifier = Modifier.size(26.dp),
+                        )
+                        Spacer(modifier = Modifier.width(14.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = strings.memoryTitle,
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = palette.textPrimary,
+                            )
+                            Text(
+                                text = "$memoryCount / ${planLimits.maxMemories}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = palette.textMuted,
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.Rounded.ChevronRight,
+                            contentDescription = null,
+                            tint = palette.textSecondary,
+                        )
                     }
                 }
 
