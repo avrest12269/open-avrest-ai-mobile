@@ -669,7 +669,7 @@ fun ModernMessageInputBar(
                                 ChatLanguageMode.entries.forEach { mode ->
                                     val isSelected = mode == chatLanguageMode
                                     val label = if (mode == ChatLanguageMode.AUTO) {
-                                        "${strings.autoDetect} (Sorani / Badînî / AR / EN)"
+                                        "${strings.autoDetect} (سۆرانی / کوردی بادینی / AR / EN)"
                                     } else {
                                         mode.menuLabel
                                     }

@@ -14,7 +14,7 @@ enum class AppLanguage(
     val isRtl: Boolean,
 ) {
     KURDISH_SORANI("ckb", "کوردی (سۆرانی)", "کوردی (سۆرانی)", "ckb-IQ", true),
-    KURDISH_KURMANJI("kmr", "Kurdî (Kurmancî / Badînî)", "کوردی بادینی", "kmr-IQ", false),
+    KURDISH_KURMANJI("kmr", "کوردی بادینی", "کوردی بادینی", "kmr-IQ", true),
     ARABIC("ar", "العربية", "العربية", "ar-IQ", true),
     ENGLISH("en", "English", "English", "en-US", false);
 
@@ -30,9 +30,9 @@ enum class ChatLanguageMode(
     val menuLabel: String,
     val speechLocaleTag: String?,
 ) {
-    AUTO("auto", "Auto", "Auto (Sorani / Badînî / AR / EN)", null),
+    AUTO("auto", "Auto", "Auto (سۆرانی / کوردی بادینی / AR / EN)", null),
     KURDISH_SORANI("ckb", "سۆرانی", "کوردی (سۆرانی)", "ckb-IQ"),
-    KURDISH_KURMANJI("kmr", "Badînî", "Kurdî (Kurmancî / Badînî)", "kmr-IQ"),
+    KURDISH_KURMANJI("kmr", "بادینی", "کوردی بادینی", "kmr-IQ"),
     ARABIC("ar", "عربي", "العربية", "ar-IQ"),
     ENGLISH("en", "EN", "English", "en-US");
 
