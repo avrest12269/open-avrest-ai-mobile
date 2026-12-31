@@ -1,0 +1,84 @@
+name: Deploy Open Avrest AI Web
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "web/**"
+      - "firebase.json"
+      - ".firebaserc"
+      - ".github/workflows/deploy-web.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: firebase-hosting-live
+  cancel-in-progress: false
+
+jobs:
+  deploy-web:
+    name: Validate & Deploy to Firebase Hosting
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Validate web files and Firebase configuration
+        run: |
+          test -f .firebaserc || { echo "::error::Missing .firebaserc"; exit 1; }
+          test -f firebase.json || { echo "::error::Missing firebase.json"; exit 1; }
+          test -f web/index.html || { echo "::error::Missing web/index.html"; exit 1; }
+
+          node -e "
+            const fs = require('fs');
+            const rc = JSON.parse(fs.readFileSync('.firebaserc', 'utf8'));
+            const fb = JSON.parse(fs.readFileSync('firebase.json', 'utf8'));
+            JSON.parse(fs.readFileSync('web/manifest.webmanifest', 'utf8'));
+            if (rc?.projects?.default !== 'gen-lang-client-0171055778') {
+              throw new Error('Unexpected default project in .firebaserc');
+            }
+            if (fb?.hosting?.public !== 'web') {
+              throw new Error('firebase.json hosting.public must be web');
+            }
+            console.log('Firebase and web JSON configs valid.');
+          "
+
+          for f in web/js/*.js web/sw.js; do
+            node --check "$f"
+          done
+          echo "All web JavaScript modules passed syntax check."
+
+      - name: Verify Firebase service account secret is configured
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: |
+          if [ -z "$FIREBASE_SERVICE_ACCOUNT" ]; then
+            echo "::error::GitHub secret FIREBASE_SERVICE_ACCOUNT is not set. Add your Firebase Hosting Deployer service account JSON in Settings -> Secrets and variables -> Actions."
+            exit 1
+          fi
+          node -e "
+            const parsed = JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT);
+            if (!parsed.client_email || !parsed.private_key || !parsed.project_id) {
+              throw new Error('FIREBASE_SERVICE_ACCOUNT secret is missing required service account fields.');
+            }
+            if (parsed.project_id !== 'gen-lang-client-0171055778') {
+              console.warn('::warning::Service account project_id does not match gen-lang-client-0171055778.');
+            }
+            console.log('Service account secret JSON verified.');
+          "
+
+      - name: Deploy Open Avrest AI Web to Firebase Hosting (live)
+        uses: FirebaseExtended/action-hosting-deploy@v0
+        with:
+          repoToken: ${{ secrets.GITHUB_TOKEN }}
+          firebaseServiceAccount: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          channelId: live
+          projectId: gen-lang-client-0171055778

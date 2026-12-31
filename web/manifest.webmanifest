@@ -1,0 +1,19 @@
+{
+  "name": "Open Avrest AI",
+  "short_name": "Avrest AI",
+  "description": "Multilingual AI assistant by Avrest supporting Kurdish (Sorani, Badini, Hawrami, Zazaki, Laki), Arabic, and English.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#030307",
+  "theme_color": "#030307",
+  "icons": [
+    {
+      "src": "./assets/ic_avrest_emblem.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
